@@ -1,0 +1,46 @@
+## 2026-11-19 – Manuelle Stellenpflege & Firmengröße
+- Additive, idempotente DB-Spalten für manuelle Stellen-Notiz/Score-Marker und Firmengrößenwert, Quelle, Notiz und Klasse. Vor einem Ersetzen der jobfinder.db Sicherung erstellen.
+- Stellenkarten mit Bearbeiten-Dialog für Score, KI-Texte, Bewerbungs-/Absagedatum und Notiz; manuelle Scorewerte bleiben bei Re-Analyse geschützt. Bewerbungsstatus-Daten werden bei Statuswechseln nicht mehr unnötig gelöscht.
+- Firmengrößenpflege und batchweise LLM-Schätzung aus Modellwissen mit Kosten-/Tokenzählung, Stopp-Unterstützung und Schutz manueller Werte. Keine Live-Abfrage von Kununu/LinkedIn.
+- Größenchips und MA Min/Max in der Firmenliste; persistente Kombination mit Branchen-/Suchfiltern. Suchfeld für Firmenname/Stellentitel ergänzt, UND-kombiniert mit Status und Score. Export enthält Absagedatum und Notiz.
+
+# Changelog
+
+## 2026-11-20 – Recherchebasierte Firmengrößenschätzung
+- Firmengrößen zuerst aus öffentlichen Unternehmenswebseiten recherchieren: Startseite, intern verlinkte Über-uns/Unternehmen/Karriere/Impressum-Seiten sowie die hinterlegte Karriere-URL derselben Domain. Nur HTML/Texte, mit Timeouts, begrenzter Antwortgröße, geprüften öffentlichen HTTP(S)-Zielen und Parallelität 4. Keine Kununu-/LinkedIn-Scrapes; keine externe Websuche.
+- Mitarbeiterzahl-Regex vor LLM; bei ausbleibendem Treffer Haiku zur Extraktion aus kompakten Website-Auszügen, danach einzeln Modellwissen als Fallback. Quelle, Konfidenz und Standort- oder Gesamtzahlhinweis in den bestehenden `employees_*`-Feldern.
+- Fehlerhafte/markdown-umgebene Antworten, Objekt-/Array-Ausgaben sowie Fehler pro Firma werden toleriert; Einzelfehler stoppen Folgeverarbeitung nicht. Einzel-Firmen-Prompts, großzügiges Tokenbudget, Timeouts, moderater Parallelismus, Fortschrittslogs und Kosten-/Tokenzählung. Checkbox-Verhalten und manueller Schutz bleiben bestehen.
+
+
+## 2026-11-18 – Robuste Stellenbewertung
+- Score-Auswertung akzeptiert Zahlen und numerische Texte einschließlich Prozentzeichen/Dezimalkomma; null/fehlende Werte bleiben ungültig, Score 0 ist gültig und Werte außerhalb 0–100 werden begrenzt. Gängige Score-Schlüssel werden erkannt.
+- Stellen-Zuordnung toleriert fehlende Modell-IDs nur bei eindeutiger URL/Titel-Übereinstimmung; ID-Konflikte werden diagnostiziert. Batch-Retries betreffen nur unvollständige Stellen.
+- Nach fehlgeschlagenem Einzel-Retry wird der Datensatz mit SQL-NULL-Score, Status „nicht bewertbar“ und gekürzter Begründung gespeichert; Titel und konkreter Rohfehler erscheinen im Log. Dieser Endstatus wird bei Folgeläufen nicht endlos erneut bewertet.
+- Keine Schema-Migration oder Datenlöschung erforderlich; SQLite-Änderungen sind additiv und Score 0 bleibt von NULL unterscheidbar.
+
+## 2026-11-18
+- Reparierte Live-Firmensuche: Enter, Umlaute/Accents, Ort, Branche, Domain, Ergebniszähler und Löschen.
+- Crawl-Unterstützung für dynamische Karriereseiten verbessert: Playwright-Scroll/Buttons/Cookie-Hinweise, XHR-JSON, kompakte Stellenlinks und HTTPX-Fallback.
+- Toleranteres Stellen-JSON mit Schlüsselalternativen, leeren Ergebnissen, Repair-Retry, Chunk-Verarbeitung und Deduplizierung.
+- Neue additive SQLite-Spalte und UI-Chip „Komplexe Karriereseite“ sowie optionales Spezial-Modell.
+- Neue Listing-first-Suche: paginierte Listing-Seiten statt Verfolgen einzelner Angebotsseiten; bis zu 40 Seiten/1.500 Angebote, pro Seite begrenztes Timeout und Teilcrawl mit Erhalt bereits gefundener/offline ausgewerteter Angebote.
+- Neue Angebote werden dedupliziert und nur einmal an die KI zur Bewertung gesendet; bekannte Stellen werden nicht erneut bewertet. UI-Schalter „Alle Stellen speichern“ (Standard an) oder nur Stellen ab Mindest-Score.
+- Crawl-Protokoll meldet pro Firma gefundene Angebote/Seiten, neu und bewertet; Grenzwerte per JOBFINDER_MAX_PAGES, JOBFINDER_MAX_OFFERS und JOBFINDER_PAGE_TIMEOUT konfigurierbar.
+
+## 2026-11-18 – Crawl-Zuverlaessigkeit
+- Seiten-Timeout standardmaessig auf 45 Sekunden (bis 60 Sekunden konfigurierbar) angehoben; pro Seite begrenzte Retries und DOMContentLoaded-Start fuer Browser-Crawls.
+- Pagination erkennt jetzt `p`, Seitennummern und SuccessFactors-`startrow`; Crawl beendet wiederholte/duplikatgleiche Seiten, bevor Seitenlimits aufgebraucht werden.
+- Liebherr: Next.js-SSR-Hydration (`__NEXT_DATA__.hydrationData.jlpData.jobs`) wird extrahiert; relative `jobDetailPageUrl`, `externalTitle` und Ortsobjekte werden verarbeitet.
+- Lindauer DORNIER: POST-Endpunkt `load_career_board_items/` wird ohne Browser-Renderwartezeit abgefragt.
+- Bewertung in 8er-Batches mit eindeutiger Stellen-ID, strukturiertem JSON-Objekt und Retry/Halbierung bei fehlerhaften/fehlenden Scores. Angebote ohne gueltige Bewertung werden nicht mit erfundenem Score gespeichert oder als bewertet gezaehlt.
+
+## 2026-11-18 – Portal-Crawl-Fix & erneute Bewertung
+- Liebherr: Query-Parameter (insbesondere `filter` und `jobcountry`) bleiben bei `p`-Pagination erhalten. Die canonicalen SSR-Objekte aus `jlpData.jobs` werden ohne Navigation/Fasset-JSON ausgewertet; Standard-Seitenlimit auf 60 (415 Filtertreffer brauchen 42 Seiten) angehoben.
+- Dornier: POST auf `load_career_board_items/` wird jetzt bereits im HTTP-Fetcher ausgeführt, bevor Browser-Rendering erwogen wird; explizite Stellenportal-URL wird auch ohne HTML-Erkennungsmarker erkannt.
+- Bewertungs-Deduplizierung: bekannte Stellen mit fehlendem Score oder fehlender/„noch prüfen“-Begründung werden erneut an die Bewertung gegeben; vollständig bewertete IDs bleiben dedupliziert. Log zeigt Anzahl übersprungener bewerteter Datensätze.
+- Live-Verifiziert über `Crawler.crawl_jobs`: Liebherr 414 gefundene eindeutige Stellen in 43 Seiten, Dornier 17 in 1 Seite; siehe bekannte Einschränkung (Liebherr-Anzahl weicht von SSR-Trefferzähler ab).
+
+## 2026-11-20 – Größenmodus ohne KI und GitHub-Vorbereitung
+- Firmengrößenermittlung um Modus „Ohne KI (kostenlos)“ erweitert: JSON-LD `numberOfEmployees`, deutsch/englische Regex-Treffer und vorsichtige Wikidata-P1128-Abfrage mit User-Agent, Einzelanfrage-Limit und eindeutigem Label-Match. KI-Auswertung/Modellwissen nur auf ausdrückliche Auswahl als Fallback.
+- Unterseiten-Auswahl erweitert, Redirects erlaubt; Größenquelle wird im Firmenlisten-Chip/Titel angezeigt. Kununu/LinkedIn werden nicht automatisiert abgerufen; manuelle Google-Suchlinks im Firmenlisten-Popup. Schätzbutton trägt „Beta“.
+- README, MIT-Platzhalter-Lizenz, .gitignore, .env.example, Abhängigkeiten sowie Startskripte für macOS/Linux/Windows ergänzt. Setup erstellt `.env` ohne Secrets und löscht keine Datenbank.

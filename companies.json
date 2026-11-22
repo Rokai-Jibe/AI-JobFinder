@@ -1,0 +1,44 @@
+[
+  {
+    "name": "Waldner Laboreinrichtungen",
+    "ort": "Wangen im Allgäu",
+    "url": "https://www.waldner.de",
+    "lat": 47.686,
+    "lon": 9.833
+  },
+  {
+    "name": "Dethleffs",
+    "ort": "Isny im Allgäu",
+    "url": "https://www.dethleffs.de",
+    "lat": 47.692,
+    "lon": 10.039
+  },
+  {
+    "name": "elobau",
+    "ort": "Leutkirch",
+    "url": "https://www.elobau.com",
+    "lat": 47.826,
+    "lon": 10.022
+  },
+  {
+    "name": "Liebherr-Aerospace",
+    "ort": "Lindenberg",
+    "url": "https://www.liebherr.com",
+    "lat": 47.603,
+    "lon": 9.89
+  },
+  {
+    "name": "Hochland",
+    "ort": "Heimenkirch",
+    "url": "https://www.hochland.com",
+    "lat": 47.63,
+    "lon": 9.9
+  },
+  {
+    "name": "Lindauer DORNIER",
+    "ort": "Lindau",
+    "url": "https://www.lindauerdornier.com",
+    "lat": 47.546,
+    "lon": 9.684
+  }
+]
