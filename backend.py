@@ -112,8 +112,33 @@ class CompanyEditRequest(CompanyRequest):
     employees_class: str = Field(default="", max_length=30)
 
 
+class ManualJobRequest(BaseModel):
+    company: str = Field(min_length=1, max_length=200)
+    company_url: str = Field(default="", max_length=2048)
+    title: str = Field(min_length=1, max_length=300)
+    url: str | None = Field(default=None, max_length=2048)
+    location: str = Field(default="", max_length=300)
+    summary: str = Field(default="", max_length=12000)
+    reason: str = Field(default="", max_length=12000)
+    contact_name: str = Field(default="", max_length=200)
+    score: int | None = Field(default=None, ge=0, le=100)
+    score_profile: int | None = Field(default=None, ge=0, le=100)
+    score_criteria: int | None = Field(default=None, ge=0, le=100)
+    note: str = Field(default="", max_length=10000)
+    tags_matched: list[str] = Field(default_factory=list, max_length=50)
+    model_used: str = Field(default="manuell", max_length=120)
+
+
+class ManualJobAnalyzeRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2048)
+    company: str = Field(default="", max_length=200)
+    model: str = Field(min_length=1, max_length=120)
+
+
 class JobEditRequest(BaseModel):
     score: int | None = Field(default=None, ge=0, le=100)
+    score_profile: int | None = Field(default=None, ge=0, le=100)
+    score_criteria: int | None = Field(default=None, ge=0, le=100)
     summary: str | None = Field(default=None, max_length=12000)
     reason: str | None = Field(default=None, max_length=12000)
     applied_date: str | None = Field(default=None, max_length=10)
@@ -137,8 +162,8 @@ class TextSettingsRequest(BaseModel):
     criteria: str = Field(max_length=4000)
 
 
-SYSTEM_PROMPT = """Du bist ein Karriereberater. Antworte auf Deutsch. Finde alle aktuell offenen Stellen (nur echte Anzeigen), bewerte die Profilpassung von 0 bis 100 und gib pro Stelle eine kurze Begründung sowie passende Zusatz-Tags an. Berücksichtige verwandte Aufgaben/Branchen. Ergebnis ausschließlich als JSON-Objekt, ohne Markdown, im Schema:
-{{"jobs":[{{"title":"...","url":null,"location":"...","summary":"...","score":0,"reason":"...","tags_matched":[]}}]}}
+SYSTEM_PROMPT = """Du bist ein Karriereberater. Antworte auf Deutsch. Finde alle aktuell offenen Stellen (nur echte Anzeigen). Bewerte jede Stelle getrennt mit drei Scores von 0 bis 100: score (Gesamtpassung und Hauptsortierung), score_profile (Passung zu Profil/Kompetenzen) und score_criteria (Passung zu Suchkriterien und Tags). Gesamtwert soll ein eigenständiger Gesamteindruck sein. Gib zusätzlich Begründung und passende Zusatz-Tags an. Berücksichtige verwandte Aufgaben/Branchen. Ergebnis ausschließlich als JSON-Objekt, ohne Markdown, im Schema:
+{{"jobs":[{{"title":"...","url":null,"location":"...","summary":"...","score":0,"score_profile":0,"score_criteria":0,"reason":"...","tags_matched":[]}}]}}
 Wenn keine erkennbaren Stellen vorliegen: {{"jobs":[]}}.
 Profil: {profile}
 Kriterien: {criteria}
@@ -279,7 +304,7 @@ async def analyze_with_repair(company, text, req, model_id):
             system_prompt, user_prompt = _prompts(company, chunk, req)
             repair = (user_prompt + "\n\nKORREKTUR: Deine vorige Antwort war kein gültiges Stellen-JSON. "
                       "Gib ausschließlich ein JSON-Objekt {\"jobs\":[...]} aus; wenn keine Stellen erkennbar sind, exakt {\"jobs\":[]}. "
-                      "Jede Stelle braucht title, url, location, summary, score, reason, tags_matched. Fehler: " + str(first)[:300])
+                      "Jede Stelle braucht title, url, location, summary, score, score_profile, score_criteria, reason, tags_matched. Fehler: " + str(first)[:300])
             result, input_tokens, output_tokens, calls = await llm.complete(model_id, repair, 5000, system_prompt=system_prompt)
             with STATE_LOCK:
                 STATE["calls"] += calls; STATE["input_tokens"] += input_tokens; STATE["output_tokens"] += output_tokens
@@ -325,6 +350,18 @@ def _score_value(candidate):
         if normalized_key in {re.sub(r"[^a-z0-9]", "", item) for item in aliases}:
             return _parse_score(value)
     raise ValueError("Feld score fehlt")
+
+
+def _optional_score(candidate, names):
+    """Optional backward-compatible score: missing/malformed means unknown (NULL), not retry failure."""
+    aliases = {re.sub(r"[^a-z0-9]", "", name.casefold()) for name in names}
+    for key, value in candidate.items():
+        if re.sub(r"[^a-z0-9]", "", str(key).casefold()) in aliases:
+            try:
+                return _parse_score(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+    return None
 
 
 def _short_raw(value, limit=320):
@@ -382,7 +419,9 @@ async def _score_listing_batch(company, rows, req, model_id):
             continue
         try:
             score = _score_value(candidate)
-            matched.append({**row, **candidate, "score": score})
+            matched.append({**row, **candidate, "score": score,
+                            "score_profile": _optional_score(candidate, ("score_profile", "profile_score", "scoreProfile")),
+                            "score_criteria": _optional_score(candidate, ("score_criteria", "criteria_score", "scoreCriteria"))})
         except (TypeError, ValueError, OverflowError) as exc:
             diagnostics[jid] = f"{exc}; Rohantwort: {_short_raw(candidate)}"
             failed.append(row)
@@ -422,7 +461,9 @@ async def _score_listing_batch(company, rows, req, model_id):
                                   re.sub(r"\W+", " ", str(j.get("title") or "")).strip().casefold() == title), None)
         if candidate is not None:
             score = _score_value(candidate)
-            return [{**row, **candidate, "score": score}]
+            return [{**row, **candidate, "score": score,
+                     "score_profile": _optional_score(candidate, ("score_profile", "profile_score", "scoreProfile")),
+                     "score_criteria": _optional_score(candidate, ("score_criteria", "criteria_score", "scoreCriteria"))}]
         retry_issue = "Einzel-Retry enthielt keine eindeutig zuordenbare Stelle"
         retry_raw = _short_raw(retry)
     except Exception as exc:
@@ -1130,23 +1171,178 @@ def progress():
             "jobs": [{**job, "is_new": (job["first_seen"] or 0) >= STATE["run_started"] > 0} for job in db.list_jobs()]}
 
 
+def _manual_job_safe_url(value):
+    safe = _safe_company_url(value)
+    if not safe:
+        raise HTTPException(400, "Bitte eine öffentliche HTTP(S)-URL ohne Zugangsdaten eingeben")
+    return safe
+
+
+@app.post("/api/jobs/manual/analyze")
+async def analyze_manual_job(body: ManualJobAnalyzeRequest):
+    page_url = _manual_job_safe_url(body.url)
+    try:
+        info = llm.model_info(body.model)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if info.get("api_key_env") and not os.environ.get(info["api_key_env"]):
+        raise HTTPException(400, f"Modell nicht verfügbar: {info['api_key_env']} ist nicht gesetzt")
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8), follow_redirects=False,
+                                     headers={"User-Agent": "Mozilla/5.0 (compatible; JobFinder/1.0)"}) as client:
+            current = page_url
+            response = None
+            for _ in range(6):
+                _manual_job_safe_url(current)
+                response = await client.get(current)
+                if response.is_redirect:
+                    target = response.headers.get("location")
+                    if not target: raise HTTPException(400, "Die Seite leitete auf ein ungültiges Ziel weiter")
+                    current = urljoin(str(response.url), target)
+                    continue
+                break
+            if response is None or response.is_redirect:
+                raise HTTPException(400, "Zu viele Weiterleitungen")
+            response.raise_for_status()
+            content_type = response.headers.get("content-type", "")
+            if "html" not in content_type.lower() and "text/plain" not in content_type.lower():
+                raise HTTPException(400, "Die URL liefert keine lesbare HTML- oder Textseite")
+            page_html = response.text[:2_000_000]
+            final_url = str(response.url)
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, UnicodeError, ValueError) as exc:
+        raise HTTPException(400, f"Seite nicht ladbar: {type(exc).__name__}: {exc}")
+    page_text = _llm_text(page_html)
+    if len(page_text) < 250:
+        # Optional Playwright fallback for SPA listings. Every browser request is
+        # checked before navigation to avoid turning this into a private-network proxy.
+        try:
+            from playwright.async_api import async_playwright
+            async with async_playwright() as playwright:
+                browser = await playwright.chromium.launch()
+                try:
+                    context = await browser.new_context(locale="de-DE")
+                    async def guard_manual_request(route):
+                        try:
+                            _manual_job_safe_url(route.request.url)
+                        except HTTPException:
+                            await route.abort()
+                        else:
+                            await route.continue_()
+                    await context.route("**/*", guard_manual_request)
+                    page = await context.new_page()
+                    await page.goto(page_url, wait_until="domcontentloaded", timeout=30000)
+                    try:
+                        await page.wait_for_load_state("networkidle", timeout=5000)
+                    except Exception:
+                        pass
+                    rendered_html = await page.content()
+                    rendered_url = page.url
+                    _manual_job_safe_url(rendered_url)
+                    rendered_text = _llm_text(rendered_html)
+                    if len(rendered_text) > len(page_text):
+                        page_html, page_text, final_url = rendered_html, rendered_text, rendered_url
+                finally:
+                    await browser.close()
+        except ImportError:
+            pass
+        except HTTPException:
+            raise
+        except Exception:
+            # Keep the actionable ordinary-page result/error if optional browser rendering fails.
+            pass
+    if len(page_text) < 60:
+        raise HTTPException(400, "Auf der Seite wurde nicht genügend lesbarer Text gefunden. JavaScript-Seiten bitte manuell erfassen.")
+    settings = {key: db.get_setting(key, "") for key in ("profile", "criteria")}
+    if not str(settings["profile"] or "").strip():
+        raise HTTPException(400, "Bitte zuerst ein Profil in den Sucheinstellungen hinterlegen")
+    title_node = BeautifulSoup(page_html, "html.parser").title
+    name = body.company.strip() or (title_node.get_text(" ", strip=True) if title_node else "Unbekannt")
+    prompt = ("Extrahiere aus dieser konkreten Stellenanzeige genau ein Stellenobjekt als JSON, Schema: "
+              '{"title":"", "company":"", "location":"", "summary":"", "reason":"", "score":0, '
+              '"score_profile":0, "score_criteria":0, "tags_matched":[]}. Keine Fakten erfinden; '
+              "Scores jeweils 0–100. Nutze alle drei Scores getrennt. Profil: " + str(settings["profile"])[:8000] +
+              "\nKriterien: " + str(settings["criteria"])[:4000] + "\nBekannte Firma: " + name +
+              "\nURL: " + final_url + "\nStellentext: " + page_text[:24000])
+    system = ("Du bist ein Karriereberater. Analysiere nur diese eine Stellenanzeige. Berücksichtige Profil und Kriterien "
+              "getrennt für drei Scores. Antworte ausschließlich als gültiges JSON-Objekt mit den verlangten Feldern.")
+    try:
+        result, input_tokens, output_tokens, calls = await llm.complete(body.model, prompt, 1800, system_prompt=system)
+        item = result.get("job", result)
+        if isinstance(item, list): item = item[0] if item else {}
+        if not isinstance(item, dict): raise ValueError("Keine Stellenfelder in der Modellantwort")
+        title = str(item.get("title") or "").strip()
+        if not title: raise ValueError("Das Modell lieferte keinen Stellentitel")
+        def valid_score(key):
+            value = item.get(key)
+            if value is None: return None
+            number = _parse_score(value)
+            if not 0 <= number <= 100: raise ValueError(f"{key} außerhalb 0–100")
+            return number
+        scores = {key: valid_score(key) for key in ("score", "score_profile", "score_criteria")}
+        if any(value is None for value in scores.values()): raise ValueError("Das Modell lieferte nicht alle drei Scores")
+    except Exception as exc:
+        with STATE_LOCK:
+            STATE["calls"] += int(getattr(exc, "calls", 0)); STATE["input_tokens"] += int(getattr(exc, "input_tokens", 0)); STATE["output_tokens"] += int(getattr(exc, "output_tokens", 0))
+        raise HTTPException(502, f"Stellenanalyse fehlgeschlagen: {exc}")
+    cost = (input_tokens * info["input_usd_per_million"] + output_tokens * info["output_usd_per_million"]) / 1_000_000
+    with STATE_LOCK:
+        STATE["calls"] += calls; STATE["input_tokens"] += input_tokens; STATE["output_tokens"] += output_tokens
+        STATE["estimated_usd"] += cost
+    db.save_run_totals(time.time(), body.model, calls, 0, input_tokens, output_tokens, cost)
+    return {"company": str(item.get("company") or name), "company_url": final_url,
+            "title": title, "url": final_url, "location": str(item.get("location") or "")[:300],
+            "summary": str(item.get("summary") or "")[:12000], "reason": str(item.get("reason") or "")[:12000],
+            "score": scores["score"], "score_profile": scores["score_profile"], "score_criteria": scores["score_criteria"],
+            "tags_matched": item.get("tags_matched") if isinstance(item.get("tags_matched"), list) else [],
+            "model_used": body.model, "contact_name": "", "note": ""}
+
+
+@app.post("/api/jobs/manual")
+def create_manual_job(body: ManualJobRequest):
+    company = body.company.strip()
+    company_url = body.company_url.strip()
+    if company_url:
+        found = next((c for c in db.list_companies() if c["url"].casefold() == company_url.casefold()), None)
+        if found:
+            company = found["name"]
+        elif not _safe_company_url(company_url):
+            raise HTTPException(400, "Ungültige oder unsichere Firmen-URL")
+    safe_job_url = _manual_job_safe_url(body.url) if body.url else ""
+    if safe_job_url and any(str(j.get("url") or "").casefold() == safe_job_url.casefold() for j in db.list_jobs()):
+        raise HTTPException(409, "Diese URL ist bereits als Stelle gespeichert")
+    job = body.model_dump() if hasattr(body, "model_dump") else body.dict()
+    job.update(company=company, company_url=company_url or (urljoin(safe_job_url, "/") if safe_job_url else ""), url=safe_job_url)
+    try:
+        jid = db.add_manual_job(job)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    return {"ok": True, "id": jid}
+
+
 @app.get("/api/jobs")
 def jobs(status: str | None = None, statuses: str | None = None,
-        company_q: str | None = None, min_score: int | None = None, max_score: int | None = None):
+        company_q: str | None = None, q: str | None = None, min_score: int | None = None, max_score: int | None = None,
+        min_score_profile: int | None = None, max_score_profile: int | None = None,
+        min_score_criteria: int | None = None, max_score_criteria: int | None = None):
     raw = statuses if statuses is not None else status
     selected = [s.strip().lower() for s in raw.split(",") if s.strip()] if raw else None
     allowed = {"offen", "gemerkt", "beworben", "uninteressant", "absage", "nicht bewertbar"}
     if selected and any(s not in allowed for s in selected):
         raise HTTPException(400, "Ungültiger Statusfilter")
-    if min_score is not None and not 0 <= min_score <= 100: raise HTTPException(400, "min_score muss 0–100 sein")
-    if max_score is not None and not 0 <= max_score <= 100: raise HTTPException(400, "max_score muss 0–100 sein")
-    if min_score is not None and max_score is not None and min_score > max_score: raise HTTPException(400, "Score-Minimum größer als Maximum")
+    for label, low, high in (("score", min_score, max_score), ("score_profile", min_score_profile, max_score_profile), ("score_criteria", min_score_criteria, max_score_criteria)):
+        if low is not None and not 0 <= low <= 100: raise HTTPException(400, f"{label}-Minimum muss 0–100 sein")
+        if high is not None and not 0 <= high <= 100: raise HTTPException(400, f"{label}-Maximum muss 0–100 sein")
+        if low is not None and high is not None and low > high: raise HTTPException(400, f"{label}-Minimum größer als Maximum")
     items=db.list_jobs(list(dict.fromkeys(selected)) if selected else None)
-    if company_q:
-        q=normalize_search(company_q)
-        items=[j for j in items if q in normalize_search(j.get("company") or "") or q in normalize_search(j.get("title") or "")]
-    if min_score is not None or max_score is not None:
-        items=[j for j in items if j.get("score") is None or (min_score is None or j["score"]>=min_score) and (max_score is None or j["score"]<=max_score)]
+    query = company_q if company_q is not None else q
+    if query:
+        normalized_query=normalize_search(query)
+        items=[j for j in items if normalized_query in normalize_search(j.get("company") or "") or normalized_query in normalize_search(j.get("title") or "")]
+    for field, low, high in (("score", min_score, max_score), ("score_profile", min_score_profile, max_score_profile), ("score_criteria", min_score_criteria, max_score_criteria)):
+        if low is not None or high is not None:
+            items=[j for j in items if (j.get(field) is None and low == 0 and high == 100) or (j.get(field) is not None and (low is None or j[field] >= low) and (high is None or j[field] <= high))]
     return items
 
 
@@ -1156,6 +1352,7 @@ def normalize_search(value):
 
 
 @app.patch("/api/jobs/{jid}")
+@app.put("/api/jobs/{jid}")
 def edit_job(jid: str, body: JobEditRequest):
     vals=body.model_dump(exclude_unset=True) if hasattr(body, "model_dump") else body.dict(exclude_unset=True)
     for date_key, db_key in (("applied_date", "applied_at"), ("rejected_date", "rejected_at")):
@@ -1190,7 +1387,7 @@ def export_beworben():
     jobs = [j for j in db.list_jobs() if j.get("status") in ("beworben", "absage") and j.get("applied_at")]
     companies = {c["url"]: c for c in db.list_companies()}
     wb = Workbook(); ws = wb.active; ws.title = "Bewerbungen"
-    headers = ["Firma", "Stellentitel", "Ort", "Ansprechpartner", "Beworben am", "Absage am", "Status", "Tags aktuell", "Score %", "Notiz", "Link"]
+    headers = ["Firma", "Stellentitel", "Ort", "Ansprechpartner", "Beworben am", "Absage am", "Status", "Tags aktuell", "Score %", "Profil-Score %", "Kriterien-Score %", "Notiz", "Link"]
     ws.append(headers)
     for cell in ws[1]: cell.font = Font(bold=True)
     for job in jobs:

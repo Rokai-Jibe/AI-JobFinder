@@ -148,9 +148,13 @@ def init(seed_companies=None, default_settings=None):
             if column not in company_cols:
                 c.execute(f"ALTER TABLE companies ADD COLUMN {column} {declaration}")
         job_cols = {row[1] for row in c.execute("PRAGMA table_info(jobs)")}
-        for column, declaration in (("model_used", "TEXT"), ("applied_at", "REAL DEFAULT NULL"),
+        for column, declaration in (("score_profile", "INTEGER DEFAULT NULL"), ("score_criteria", "INTEGER DEFAULT NULL"),
+                                    ("model_used", "TEXT"), ("applied_at", "REAL DEFAULT NULL"),
                                     ("rejected_at", "REAL DEFAULT NULL"), ("note", "TEXT DEFAULT ''"),
-                                    ("manual_score_override", "INTEGER NOT NULL DEFAULT 0")):
+                                    ("manual_score_override", "INTEGER NOT NULL DEFAULT 0"),
+                                    ("manual_score_profile_override", "INTEGER NOT NULL DEFAULT 0"),
+                                    ("manual_score_criteria_override", "INTEGER NOT NULL DEFAULT 0"),
+                                    ("is_manual", "INTEGER NOT NULL DEFAULT 0"), ("contact_name", "TEXT DEFAULT ''")):
             if column not in job_cols:
                 c.execute(f"ALTER TABLE jobs ADD COLUMN {column} {declaration}")
         c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('home_location',?)",
@@ -312,32 +316,39 @@ def upsert_job(j, run_started, model=None):
     job_url = normalize_job_url(j.get("url"), company_url)
     raw_score = j.get("score")
     score = None if raw_score is None else int(raw_score)
+    profile_score = None if j.get("score_profile") is None else int(j["score_profile"])
+    criteria_score = None if j.get("score_criteria") is None else int(j["score_criteria"])
     vals = (j.get("company"), company_url, j.get("title"), job_url,
             j.get("location"), j.get("summary"), score, j.get("reason"),
-            json.dumps(j.get("tags_matched") or [], ensure_ascii=False), j.get("minutes"), model)
+            json.dumps(j.get("tags_matched") or [], ensure_ascii=False), j.get("minutes"), model,
+            profile_score, criteria_score)
     assessment_status = j.get("assessment_status")
     with conn() as c:
-        row = c.execute("SELECT first_seen,status,manual_score_override FROM jobs WHERE id=?", (jid,)).fetchone()
+        row = c.execute("SELECT first_seen,status,manual_score_override,manual_score_profile_override,manual_score_criteria_override,is_manual FROM jobs WHERE id=?", (jid,)).fetchone()
+        if row and row["is_manual"]:
+            return {**j, "url": job_url, "id": jid, "first_seen": row["first_seen"], "is_new": False,
+                    "status": row["status"], "model_used": model, "is_manual": True}
         if row:
-            if row["manual_score_override"]:
-                vals = (*vals[:6], None, *vals[7:])  # score and AI text are preserved below
-                c.execute("""UPDATE jobs SET company=?,company_url=?,title=?,url=?,location=?,
-                             tags_matched=?,minutes=?,model_used=?,last_seen=? WHERE id=?""",
-                          (vals[0], vals[1], vals[2], vals[3], vals[4], vals[8], vals[9], vals[10], now, jid))
-            elif assessment_status == "nicht bewertbar":
-                c.execute("""UPDATE jobs SET company=?,company_url=?,title=?,url=?,location=?,summary=?,
-                             score=?,reason=?,tags_matched=?,minutes=?,model_used=?,last_seen=?,status=? WHERE id=?""",
-                          (*vals, now, assessment_status, jid))
-            else:
-                c.execute("""UPDATE jobs SET company=?,company_url=?,title=?,url=?,location=?,summary=?,
-                             score=?,reason=?,tags_matched=?,minutes=?,model_used=?,last_seen=? WHERE id=?""",
-                          (*vals, now, jid))
+            cols = "company=?,company_url=?,title=?,url=?,location=?,tags_matched=?,minutes=?,model_used=?"
+            params = [vals[0], vals[1], vals[2], vals[3], vals[4], vals[8], vals[9], vals[10]]
+            if not row["manual_score_override"]:
+                cols += ",summary=?,score=?,reason=?"; params.extend((vals[5], vals[6], vals[7]))
+            if not row["manual_score_profile_override"]:
+                cols += ",score_profile=?"; params.append(vals[11])
+            if not row["manual_score_criteria_override"]:
+                cols += ",score_criteria=?"; params.append(vals[12])
+            cols += ",last_seen=?"; params.append(now)
+            if assessment_status == "nicht bewertbar" and not row["manual_score_override"]:
+                cols += ",status=?"; params.append(assessment_status)
+            params.append(jid)
+            c.execute(f"UPDATE jobs SET {cols} WHERE id=?", params)
             first, status = row["first_seen"], row["status"]
         else:
             status = assessment_status if assessment_status == "nicht bewertbar" else "offen"
             c.execute("""INSERT INTO jobs(id,company,company_url,title,url,location,summary,score,reason,
-                         tags_matched,minutes,first_seen,last_seen,status,model_used)
-                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (jid, *vals[:-1], now, now, status, vals[-1]))
+                         tags_matched,minutes,first_seen,last_seen,status,model_used,score_profile,score_criteria)
+                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      (jid, *vals[:10], now, now, status, vals[10], vals[11], vals[12]))
             first = now
     return {**j, "url": job_url, "id": jid, "first_seen": first, "is_new": first >= run_started, "status": status,
             "model_used": model}
@@ -361,22 +372,62 @@ def list_jobs(statuses=None):
     return out
 
 
+
+def add_manual_job(job):
+    """Insert a manually supplied job without coupling its lifecycle to crawler upserts."""
+    url = normalize_job_url(job.get("url"), job.get("url")) if job.get("url") else ""
+    company_url = str(job.get("company_url") or "").strip()
+    title = str(job.get("title") or "").strip()
+    if url:
+        with conn() as c:
+            existing = c.execute("SELECT id FROM jobs WHERE lower(url)=lower(?) AND url!=''", (url,)).fetchone()
+            if existing:
+                raise ValueError("Diese URL ist bereits als Stelle gespeichert")
+            jid = job_id(company_url, title) if company_url else hashlib.sha1(f"manual|{url.casefold()}|{title.casefold()}".encode()).hexdigest()[:16]
+            if c.execute("SELECT 1 FROM jobs WHERE id=?", (jid,)).fetchone():
+                raise ValueError("Diese Firma und dieser Stellentitel sind bereits gespeichert")
+            now = time.time()
+            c.execute("""INSERT INTO jobs(id,company,company_url,title,url,location,summary,score,reason,tags_matched,
+                         first_seen,last_seen,status,model_used,score_profile,score_criteria,note,is_manual,contact_name)
+                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      (jid, job["company"], company_url, title, url, job.get("location") or "", job.get("summary") or "",
+                       job.get("score"), job.get("reason") or "", json.dumps(job.get("tags_matched") or [], ensure_ascii=False),
+                       now, now, "offen", job.get("model_used") or "manuell", job.get("score_profile"),
+                       job.get("score_criteria"), job.get("note") or "", 1, job.get("contact_name") or ""))
+            return jid
+    jid = job_id(company_url, title) if company_url else hashlib.sha1(f"manual|{job.get('company','').casefold()}|{title.casefold()}".encode()).hexdigest()[:16]
+    now = time.time()
+    with conn() as c:
+        if c.execute("SELECT 1 FROM jobs WHERE id=?", (jid,)).fetchone():
+            raise ValueError("Diese Firma und dieser Stellentitel sind bereits gespeichert")
+        c.execute("""INSERT INTO jobs(id,company,company_url,title,url,location,summary,score,reason,tags_matched,
+                     first_seen,last_seen,status,model_used,score_profile,score_criteria,note,is_manual,contact_name)
+                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                  (jid, job["company"], company_url, title, "", job.get("location") or "", job.get("summary") or "",
+                   job.get("score"), job.get("reason") or "", json.dumps(job.get("tags_matched") or [], ensure_ascii=False),
+                   now, now, "offen", job.get("model_used") or "manuell", job.get("score_profile"),
+                   job.get("score_criteria"), job.get("note") or "", 1, job.get("contact_name") or ""))
+    return jid
+
+
 def update_job(jid, values):
-    allowed = {"score", "summary", "reason", "applied_at", "rejected_at", "note"}
+    allowed = {"score", "score_profile", "score_criteria", "summary", "reason", "applied_at", "rejected_at", "note"}
     fields = [k for k in values if k in allowed]
-    if "score" in fields and values["score"] is not None:
-        if isinstance(values["score"], bool) or not 0 <= int(values["score"]) <= 100:
-            raise ValueError("Score muss zwischen 0 und 100 liegen")
+    for field in ("score", "score_profile", "score_criteria"):
+        if field in fields and values[field] is not None:
+            if isinstance(values[field], bool) or not 0 <= int(values[field]) <= 100:
+                raise ValueError(f"{field} muss zwischen 0 und 100 liegen")
     if not fields and "manual_score_override" not in values:
         return False
     assignments = [f"{k}=?" for k in fields]
     params = [values[k] for k in fields]
-    if "score" in fields:
-        assignments.append("manual_score_override=?")
-        params.append(int(values.get("manual_score_override", values["score"] is not None)))
-    elif "manual_score_override" in values:
-        assignments.append("manual_score_override=?")
-        params.append(int(bool(values["manual_score_override"])))
+    for field, flag in (("score", "manual_score_override"), ("score_profile", "manual_score_profile_override"), ("score_criteria", "manual_score_criteria_override")):
+        if field in fields:
+            assignments.append(f"{flag}=?")
+            params.append(int(values.get(flag, values[field] is not None)))
+        elif flag in values:
+            assignments.append(f"{flag}=?")
+            params.append(int(bool(values[flag])))
     params.append(jid)
     with conn() as c:
         cur = c.execute(f"UPDATE jobs SET {', '.join(assignments)} WHERE id=?", params)
@@ -414,16 +465,17 @@ def update_company_size(company_id, estimate, source, note="", size_class=None, 
         return cur.rowcount > 0
 
 
-def update_company(company_id, values):
+def set_status(jid, status):
+    """Change application state without losing existing application dates."""
     now = time.time()
     with conn() as c:
         if status == "beworben":
             cur = c.execute("UPDATE jobs SET status=?, applied_at=COALESCE(applied_at,?), rejected_at=NULL WHERE id=?",
                             (status, now, jid))
         elif status == "absage":
-            cur = c.execute("UPDATE jobs SET status=?, rejected_at=COALESCE(rejected_at,?) WHERE id=?", (status, now, jid))
+            cur = c.execute("UPDATE jobs SET status=?, rejected_at=COALESCE(rejected_at,?) WHERE id=?",
+                            (status, now, jid))
         else:
-            # Manuell gepflegte Bewerbungs- und Absagedaten bei Statuswechseln beibehalten.
             cur = c.execute("UPDATE jobs SET status=? WHERE id=?", (status, jid))
         return cur.rowcount > 0
 
