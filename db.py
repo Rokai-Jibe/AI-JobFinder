@@ -154,7 +154,8 @@ def init(seed_companies=None, default_settings=None):
                                     ("manual_score_override", "INTEGER NOT NULL DEFAULT 0"),
                                     ("manual_score_profile_override", "INTEGER NOT NULL DEFAULT 0"),
                                     ("manual_score_criteria_override", "INTEGER NOT NULL DEFAULT 0"),
-                                    ("is_manual", "INTEGER NOT NULL DEFAULT 0"), ("contact_name", "TEXT DEFAULT ''")):
+                                    ("is_manual", "INTEGER NOT NULL DEFAULT 0"), ("contact_name", "TEXT DEFAULT ''"),
+                                    ("title_manual", "TEXT DEFAULT NULL"), ("manual_summary_override", "INTEGER NOT NULL DEFAULT 0"), ("manual_reason_override", "INTEGER NOT NULL DEFAULT 0")):
             if column not in job_cols:
                 c.execute(f"ALTER TABLE jobs ADD COLUMN {column} {declaration}")
         c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('home_location',?)",
@@ -324,12 +325,12 @@ def upsert_job(j, run_started, model=None):
             profile_score, criteria_score)
     assessment_status = j.get("assessment_status")
     with conn() as c:
-        row = c.execute("SELECT first_seen,status,manual_score_override,manual_score_profile_override,manual_score_criteria_override,is_manual FROM jobs WHERE id=?", (jid,)).fetchone()
+        row = c.execute("SELECT first_seen,status,manual_score_override,manual_score_profile_override,manual_score_criteria_override,is_manual,title,title_manual FROM jobs WHERE id=?", (jid,)).fetchone()
         if row and row["is_manual"]:
-            return {**j, "url": job_url, "id": jid, "first_seen": row["first_seen"], "is_new": False,
+            return {**j, "title": row["title"], "url": job_url, "id": jid, "first_seen": row["first_seen"], "is_new": False,
                     "status": row["status"], "model_used": model, "is_manual": True}
         if row:
-            cols = "company=?,company_url=?,title=?,url=?,location=?,tags_matched=?,minutes=?,model_used=?"
+            cols = "company=?,company_url=?,title=COALESCE(NULLIF(title_manual,''),?),url=?,location=?,tags_matched=?,minutes=?,model_used=?"
             params = [vals[0], vals[1], vals[2], vals[3], vals[4], vals[8], vals[9], vals[10]]
             if not row["manual_score_override"]:
                 cols += ",summary=?,score=?,reason=?"; params.extend((vals[5], vals[6], vals[7]))
@@ -350,7 +351,7 @@ def upsert_job(j, run_started, model=None):
                          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                       (jid, *vals[:10], now, now, status, vals[10], vals[11], vals[12]))
             first = now
-    return {**j, "url": job_url, "id": jid, "first_seen": first, "is_new": first >= run_started, "status": status,
+    return {**j, "title": (row["title_manual"] or row["title"]) if row else j.get("title", ""), "url": job_url, "id": jid, "first_seen": first, "is_new": first >= run_started, "status": status,
             "model_used": model}
 
 
@@ -410,18 +411,73 @@ def add_manual_job(job):
     return jid
 
 
+def get_job(jid):
+    with conn() as c:
+        row = c.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    try: item["tags_matched"] = json.loads(item.get("tags_matched") or "[]")
+    except (TypeError, json.JSONDecodeError): item["tags_matched"] = []
+    return item
+
+
+def reassessment_candidates():
+    with conn() as c:
+        rows = c.execute("SELECT * FROM jobs WHERE score_profile IS NULL OR score_criteria IS NULL ORDER BY company COLLATE NOCASE,title COLLATE NOCASE").fetchall()
+    return [dict(row) for row in rows]
+
+
+def apply_reassessment(jid, result, model, overwrite_manual=False):
+    """Write an AI assessment and report exactly which values changed/were writable."""
+    with conn() as c:
+        row = c.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
+        if not row:
+            return None
+        row = dict(row)
+        assignments, params, changed, written = ["model_used=?"], [model], [], []
+        for field, flag in (("score", "manual_score_override"), ("score_profile", "manual_score_profile_override"),
+                            ("score_criteria", "manual_score_criteria_override"),
+                            ("summary", "manual_summary_override"), ("reason", "manual_reason_override")):
+            if field not in result:
+                continue
+            protected = bool(row.get(flag)) or bool(row.get("is_manual"))
+            if not overwrite_manual and protected:
+                continue
+            assignments.append(f"{field}=?")
+            params.append(result[field])
+            written.append(field)
+            if row.get(field) != result[field]:
+                changed.append(field)
+        params.append(jid)
+        cur = c.execute(f"UPDATE jobs SET {', '.join(assignments)} WHERE id=?", params)
+        if cur.rowcount != 1:
+            return None
+        return {"changed_fields": changed, "written_fields": written}
+
+
 def update_job(jid, values):
-    allowed = {"score", "score_profile", "score_criteria", "summary", "reason", "applied_at", "rejected_at", "note"}
+    allowed = {"score", "score_profile", "score_criteria", "summary", "reason", "applied_at", "rejected_at", "note", "title"}
     fields = [k for k in values if k in allowed]
+    if "title" in fields:
+        title = str(values["title"] or "").strip()
+        if not title:
+            raise ValueError("Stellentitel darf nicht leer sein")
+        if len(title) > 300:
+            raise ValueError("Stellentitel darf höchstens 300 Zeichen haben")
+        values = {**values, "title": title}
     for field in ("score", "score_profile", "score_criteria"):
         if field in fields and values[field] is not None:
             if isinstance(values[field], bool) or not 0 <= int(values[field]) <= 100:
                 raise ValueError(f"{field} muss zwischen 0 und 100 liegen")
     if not fields and "manual_score_override" not in values:
         return False
-    assignments = [f"{k}=?" for k in fields]
-    params = [values[k] for k in fields]
-    for field, flag in (("score", "manual_score_override"), ("score_profile", "manual_score_profile_override"), ("score_criteria", "manual_score_criteria_override")):
+    assignments = [f"{k}=?" for k in fields if k != "title"]
+    params = [values[k] for k in fields if k != "title"]
+    if "title" in fields:
+        assignments.extend(("title=?", "title_manual=?"))
+        params.extend((values["title"], values["title"]))
+    for field, flag in (("score", "manual_score_override"), ("score_profile", "manual_score_profile_override"), ("score_criteria", "manual_score_criteria_override"), ("summary", "manual_summary_override"), ("reason", "manual_reason_override")):
         if field in fields:
             assignments.append(f"{flag}=?")
             params.append(int(values.get(flag, values[field] is not None)))
