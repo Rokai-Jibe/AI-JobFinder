@@ -1,0 +1,25 @@
+main.wide{max-width:680px;margin:24px auto;padding:0 4px;background:none;border:0;box-shadow:none}
+body[data-page=account]{display:block}
+header h1{text-align:left}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin:14px 0}
+.card h2{font-size:16px;margin:0 0 8px}.card.danger{border-color:var(--danger)}
+.keyrow{display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.keyrow:first-child{border-top:0}.keyname{font-weight:650}.keystate{font-size:12px;color:var(--muted)}
+.keyrow .fields{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}.keyrow .fields input{flex:1 1 220px}
+button.small,.btnlink{padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--field);color:var(--ink);font:inherit;font-size:12px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{margin-top:14px;padding:10px 18px;border:0;border-radius:999px;background:var(--accent);color:#fff;font:inherit;font-weight:650;cursor:pointer}
+button.dangerbtn{margin-top:14px;padding:10px 18px;border:0;border-radius:999px;background:var(--danger);color:#fff;font:inherit;font-weight:650;cursor:pointer}
+.ok{color:var(--good)}.bad{color:var(--danger)}p.err{color:var(--danger)}p.okmsg{color:var(--good)}
+
+input[type=file]{width:100%;padding:8px;border:1px dashed var(--line);border-radius:13px;background:var(--field);color:var(--ink);font:inherit}
+fieldset.impmode{border:1px solid var(--line);border-radius:14px;margin:12px 0;padding:8px 12px}
+fieldset.impmode legend{font-size:12px;font-weight:650;color:var(--muted);padding:0 6px}
+label.radio{display:flex;gap:8px;align-items:flex-start;font-size:13px;font-weight:500;color:var(--ink);margin:8px 0}
+label.radio input{width:auto;margin-top:3px}
+.impresult{margin:14px 0;overflow-x:auto}
+.impresult table{width:100%;border-collapse:collapse;font-size:13px}
+.impresult th,.impresult td{padding:6px 8px;text-align:right;border-top:1px solid var(--line)}
+.impresult th:first-child,.impresult td:first-child{text-align:left}
+.impresult th{font-size:11px;color:var(--muted);font-weight:650}
+.impresult .note{font-size:12px;color:var(--muted);margin:8px 0 0}
+.impwarn{margin:10px 0;padding:10px 12px;border:1px solid var(--danger);border-radius:14px}
+[hidden]{display:none!important}

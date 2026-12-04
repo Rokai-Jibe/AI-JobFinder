@@ -1,0 +1,131 @@
+#!/bin/bash
+# jf: controls JobFinder "home server" (Docker). Usage: ./jf help
+# Works with bash 3.2 (macOS). Runs nothing outside this folder and Docker.
+cd "$(dirname "$0")" || exit 1
+ENV_FILE="${JF_ENV_FILE:-.env.home}"   # (JF_ENV_FILE / COMPOSE_PROJECT_NAME: to test next to a real installation)
+DC=(docker compose --env-file "$ENV_FILE" -f docker-compose.home.yml)
+export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
+
+say()  { printf '%s\n' "$*"; }
+die()  { printf 'Error: %s\n' "$*" >&2; exit 1; }
+need_env() { [ -f "$ENV_FILE" ] || die "$ENV_FILE does not exist: run ./jf init first"; }
+need_docker() { command -v docker >/dev/null 2>&1 || die "Docker not found (install and start Docker Desktop)."; docker info >/dev/null 2>&1 || die "Docker does not answer (start Docker Desktop and wait until it is ready)."; }
+tty_flag() { if [ -t 0 ]; then echo "-it"; else echo "-T"; fi; }   # password prompt only when a terminal is attached
+getvar() { grep -E "^$1=" "$ENV_FILE" | head -n 1 | cut -d= -f2-; }
+rand()   { openssl rand -base64 "$1" | tr -dc 'A-Za-z0-9' | head -c "$2"; }
+
+cmd_init() {
+  [ -f "$ENV_FILE" ] && die "$ENV_FILE already exists (delete it only if you want to regenerate EVERYTHING: stored API keys would become unreadable)."
+  command -v openssl >/dev/null 2>&1 || die "openssl is required to generate the secrets."
+  url="${1:-https://localhost}"
+  fernet="$(openssl rand -base64 32 | tr '+/' '-_')"
+  sed -e "s|^APP_BASE_URL=.*|APP_BASE_URL=$url|" \
+      -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(rand 48 32)|" \
+      -e "s|^APP_DB_PASSWORD=.*|APP_DB_PASSWORD=$(rand 48 32)|" \
+      -e "s|^SECRET_KEY=.*|SECRET_KEY=$(rand 96 64)|" \
+      -e "s|^APP_ENCRYPTION_KEY=.*|APP_ENCRYPTION_KEY=$fernet|" \
+      .env.home.example > "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+  say "Created $ENV_FILE (random secrets, readable by you only)."
+  say ""
+  say "IMPORTANT - copy this key into your password manager. Without it, a restore cannot read the stored API keys:"
+  say "  APP_ENCRYPTION_KEY=$fernet"
+  say ""
+  say "Next steps:  ./jf up   then   ./jf admin you@example.com   then   ./jf url"
+  if [ "$url" = "https://localhost" ]; then
+    say "(APP_BASE_URL is https://localhost: change it in $ENV_FILE once you know your Tailscale address, then ./jf up)"
+  fi
+  return 0
+}
+
+cmd_up() {
+  need_env; need_docker
+  "${DC[@]}" up -d --build --remove-orphans || die "start-up failed (see: ./jf logs)"
+  say "Waiting for start-up ..."
+  for i in $(seq 1 60); do
+    st="$("${DC[@]}" ps --format '{{.Service}} {{.Health}}' web 2>/dev/null | awk '{print $2}')"
+    [ "$st" = "healthy" ] && { say "JobFinder is ready.  ./jf url"; return 0; }
+    sleep 2
+  done
+  die "the web service did not become healthy within 2 minutes (see: ./jf logs web)"
+}
+
+cmd_down()   { need_env; need_docker; "${DC[@]}" down; }
+cmd_stop()   { need_env; need_docker; "${DC[@]}" stop; }
+cmd_logs()   { need_env; need_docker; "${DC[@]}" logs --tail 100 -f "$@"; }
+cmd_url()    { need_env; say "Local: http://127.0.0.1:$(getvar JOBFINDER_PORT)   (a secure connection is required: see the README for tailscale serve)"; say "Configured address: $(getvar APP_BASE_URL)"; }
+
+cmd_status() {
+  need_env; need_docker
+  "${DC[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
+  d="$(getvar BACKUP_DIR)"; d="${d:-./backups}"
+  last="$(ls -1t "$d"/jobfinder-*.sql.gz 2>/dev/null | head -n 1)"
+  if [ -n "$last" ]; then say ""; say "Latest backup: $last ($(date -r "$last" '+%Y-%m-%d %H:%M'))"; else say ""; say "No backup yet (./jf backup)."; fi
+}
+
+cmd_admin()  { need_env; need_docker; [ -n "$1" ] || die "usage: ./jf admin you@example.com"; "${DC[@]}" run --rm $(tty_flag) --no-deps web python manage.py create-admin --email "$1"; }
+cmd_user()   { need_env; need_docker; [ -n "$1" ] || die "usage: ./jf user email"; "${DC[@]}" run --rm $(tty_flag) --no-deps web python manage.py create-user --email "$1"; }
+cmd_passwd() { need_env; need_docker; [ -n "$1" ] || die "usage: ./jf passwd email"; "${DC[@]}" run --rm $(tty_flag) --no-deps web python manage.py set-password --email "$1"; }
+cmd_users()  { need_env; need_docker; "${DC[@]}" run --rm --no-deps web python manage.py list-users; }
+
+cmd_backup() {
+  need_env; need_docker
+  FORCE=1 "${DC[@]}" run --rm --no-deps -e FORCE=1 backup || die "the backup failed"
+}
+
+cmd_import() {
+  need_env; need_docker
+  [ -f "$1" ] && [ -n "$2" ] || die "usage: ./jf import path/to/jobfinder.db you@example.com [--replace|--dry-run]"
+  f="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; email="$2"; shift 2
+  "${DC[@]}" run --rm --no-deps -v "$f":/import/jobfinder.db:ro web python manage.py import-sqlite /import/jobfinder.db --user "$email" "$@"
+}
+
+cmd_restore() {
+  need_env; need_docker
+  [ -f "$1" ] || die "usage: ./jf restore backups/jobfinder-YYYYMMDD-HHMMSS.sql.gz"
+  gunzip -t "$1" 2>/dev/null || die "this is not a valid gzip backup."
+  say "WARNING: the current database will be REPLACED by: $1"
+  say "(a safety backup of the current state is made first)"
+  printf 'Type YES to continue: '; read -r ok; [ "$ok" = "YES" ] || die "cancelled."
+  d="$(getvar BACKUP_DIR)"; d="${d:-./backups}"; mkdir -p "$d"
+  safety="$d/jobfinder-before-restore-$(date +%Y%m%d-%H%M%S).sql.gz"
+  "${DC[@]}" up -d db >/dev/null || die "could not start the database"
+  "${DC[@]}" exec -T db sh -c 'pg_dump -U jobfinder -d jobfinder --no-owner --no-privileges' | gzip > "$safety" \
+     && gunzip -t "$safety" && say "Safety backup: $safety" || die "the safety backup failed: nothing was changed."
+  "${DC[@]}" stop web worker backup >/dev/null 2>&1
+  "${DC[@]}" exec -T db psql -U jobfinder -d postgres -v ON_ERROR_STOP=1 -q \
+      -c "DROP DATABASE IF EXISTS jobfinder WITH (FORCE)" -c "CREATE DATABASE jobfinder" || die "could not recreate the database (safety backup: $safety)"
+  gunzip -c "$1" | "${DC[@]}" exec -T db psql -U jobfinder -d jobfinder -v ON_ERROR_STOP=1 -q >/dev/null \
+     || die "the restore failed (your safety backup: $safety)"
+  "${DC[@]}" run --rm --no-deps migrate || die "the upgrade step failed"
+  "${DC[@]}" up -d >/dev/null
+  say "Restore finished. Check with ./jf status"
+}
+
+cmd_help() {
+  cat <<'H'
+jf - JobFinder "home server"
+
+  ./jf init [url]        create .env.home (random secrets). url = your HTTPS Tailscale address, if known
+  ./jf up                build and start everything (first run: several minutes)
+  ./jf status            state of the services and of the latest backup
+  ./jf url               access address
+  ./jf admin EMAIL       create (or promote) an administrator
+  ./jf user EMAIL        create an ordinary account (no email needed)
+  ./jf passwd EMAIL      change an account's password
+  ./jf users             list the accounts
+  ./jf backup            back up the database now
+  ./jf restore FILE      restore a backup (with a safety backup first)
+  ./jf import DB EMAIL   import an old jobfinder.db into an account (--dry-run to test, --replace to replace)
+  ./jf logs [service]    logs (web, worker, db, backup)
+  ./jf stop | down       stop (stop: keeps everything; down: removes containers, not your data)
+H
+}
+
+c="${1:-help}"; shift 2>/dev/null
+case "$c" in
+  init) cmd_init "$@";; up|start) cmd_up;; down) cmd_down;; stop) cmd_stop;; logs) cmd_logs "$@";; url) cmd_url;;
+  status) cmd_status;; admin) cmd_admin "$@";; user) cmd_user "$@";; passwd) cmd_passwd "$@";; users) cmd_users;;
+  backup) cmd_backup;; restore) cmd_restore "$@";; import) cmd_import "$@";;
+  help|aide|-h|--help) cmd_help;; *) cmd_help; exit 1;;
+esac

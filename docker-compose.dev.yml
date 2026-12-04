@@ -1,0 +1,25 @@
+# Développement local : base PostgreSQL seulement (l'app tourne avec ./start-dev.sh).
+# Démarrer : docker compose -f docker-compose.dev.yml up -d
+# Nom de projet FIXE : sans lui, Docker le déduit du nom du dossier. Renommer/déplacer le dossier changerait alors ce nom,
+# et un dossier appelé « JobFinder » entrerait en collision avec le serveur maison (docker-compose.home.yml, projet « jobfinder »).
+name: copieai-jobfinder
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jobfinder
+      POSTGRES_PASSWORD: jobfinder
+      POSTGRES_DB: jobfinder
+    ports:
+      - "127.0.0.1:5433:5432"   # visible seulement depuis ton Mac
+    volumes:
+      - pgdata_dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jobfinder"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  pgdata_dev:

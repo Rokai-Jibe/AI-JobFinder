@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JobFinder</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="manifest" href="/static/manifest.webmanifest"><meta name="theme-color" content="#f3efff"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="JobFinder"><meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="/static/auth.css"></head>
+<body data-page="login"><main class="box">
+<img class="logo" src="/static/icon-192.png" alt="" width="64" height="64">
+<h1 data-i18n="title_login">JobFinder</h1>
+<form id="form" novalidate>
+<label for="email" data-i18n="lbl_email"></label><input id="email" name="email" type="email" autocomplete="username" required ><label for="password" data-i18n="lbl_password"></label><input id="password" name="password" type="password" autocomplete="current-password" required >
+<button type="submit" id="submit" data-i18n="btn_login"></button>
+<p id="msg" role="alert" aria-live="polite"></p>
+</form>
+<p class="links"><a href="/forgot" data-i18n="lnk_forgot"></a> · <a href="/register" data-i18n="lnk_register"></a></p>
+<p class="links hint"><a href="/legal" data-i18n="lnk_legal">Impressum</a> · <a href="/privacy" data-i18n="lnk_privacy">Datenschutz</a></p>
+<p class="lang"><button type="button" class="linklike" data-lang="de">Deutsch</button> · <button type="button" class="linklike" data-lang="en">English</button></p>
+</main><script src="/static/auth.js" defer></script></body></html>

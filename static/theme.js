@@ -1,0 +1,1 @@
+(function(){try{var d=document.documentElement,v=localStorage.getItem('jobfinder-theme')||'system';if(v!=='system')d.dataset.theme=v;d.dataset.accent=localStorage.getItem('jobfinder-accent')||'lavender';d.dataset.fx=localStorage.getItem('jobfinder-fx')||'on'}catch(e){}})();

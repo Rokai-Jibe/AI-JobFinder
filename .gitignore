@@ -1,0 +1,26 @@
+# Secrets / local data - never commit
+.env
+.env.*
+!.env.example
+!.env.home.example
+*.db
+*.sqlite*
+backup/
+setup.log
+geocode_cache.json
+
+# Python / OS
+venv/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.pytest_cache/
+
+# Deployment artefacts
+/data/
+/backups/
+*.pem
+*.key
+.venv-dev/
+private/

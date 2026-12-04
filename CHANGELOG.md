@@ -1,10 +1,42 @@
+# Changelog
+
+## 2026.12.beta - multi-user, self-hosted release
+
+First release of the rewritten, multi-user version. It replaces the earlier single-user SQLite version (kept in the history below).
+
+**New**
+- **Multi-user accounts** with administrator role; per-user data isolation enforced by PostgreSQL row-level security; the administrator cannot see users' data or API keys.
+- **Per-user encrypted API keys** (Fernet, master-key rotation) instead of keys in the server environment.
+- **Background task queue and worker** (searches, discovery, classification, size estimates, reassessment): per-user progress, stop button, one active task per user, global concurrency limit, watchdogs, recovery after restarts.
+- **Docker "home server" package**: hardened containers, PostgreSQL on an internal network, automatic backups, restore with safety backup, `./jf` helper, Tailscale-friendly HTTPS setup, installable as an app (web app manifest).
+- **Redesigned interface**: status bar that is always visible, collapsible preference panels with summaries, notifications instead of alert boxes, German and English, mobile layout, dark mode, Admin page, account page (keys, password, JSON export, account deletion).
+- **Import** of an old `jobfinder.db` from the interface or the command line (merge without overwriting, or replace; preview first; single transaction).
+- **Cost control**: estimate before a run with confirmation, per-run and per-user monthly limits enforced before every AI call, live counters.
+- **Crawl settings per search**: pages and offers per company.
+- **Polite crawler**: `robots.txt`, shared per-site delay, shared cache of public pages, identifying User-Agent.
+
+**Security**
+- Protection against server-side request forgery for every fetch (address validation, DNS pinning, redirect checks, size caps); headless Chromium forced through a validating proxy.
+- Strict content-security policy without inline scripts, CSRF protection, rate limiting and lockout, strict input validation, Excel formula neutralisation, key redaction in logs.
+- See `docs/SECURITY-DESIGN.md`.
+
+**Changed**
+- Requires PostgreSQL (provided by the Docker setup) instead of SQLite.
+- Command-line tools and scripts speak English.
+- Default crawl limits are 20 pages and 300 offers per company (adjustable per search, up to 100 / 5000).
+
+**Known limitations**: see the README.
+
+---
+
+# Earlier versions (single-user, SQLite)
+
 ## 2026-11-19 – Manuelle Stellenpflege & Firmengröße
 - Additive, idempotente DB-Spalten für manuelle Stellen-Notiz/Score-Marker und Firmengrößenwert, Quelle, Notiz und Klasse. Vor einem Ersetzen der jobfinder.db Sicherung erstellen.
 - Stellenkarten mit Bearbeiten-Dialog für Score, KI-Texte, Bewerbungs-/Absagedatum und Notiz; manuelle Scorewerte bleiben bei Re-Analyse geschützt. Bewerbungsstatus-Daten werden bei Statuswechseln nicht mehr unnötig gelöscht.
 - Firmengrößenpflege und batchweise LLM-Schätzung aus Modellwissen mit Kosten-/Tokenzählung, Stopp-Unterstützung und Schutz manueller Werte. Keine Live-Abfrage von Kununu/LinkedIn.
 - Größenchips und MA Min/Max in der Firmenliste; persistente Kombination mit Branchen-/Suchfiltern. Suchfeld für Firmenname/Stellentitel ergänzt, UND-kombiniert mit Status und Score. Export enthält Absagedatum und Notiz.
 
-# Changelog
 
 ## 2026-11-20 – Recherchebasierte Firmengrößenschätzung
 - Firmengrößen zuerst aus öffentlichen Unternehmenswebseiten recherchieren: Startseite, intern verlinkte Über-uns/Unternehmen/Karriere/Impressum-Seiten sowie die hinterlegte Karriere-URL derselben Domain. Nur HTML/Texte, mit Timeouts, begrenzter Antwortgröße, geprüften öffentlichen HTTP(S)-Zielen und Parallelität 4. Keine Kununu-/LinkedIn-Scrapes; keine externe Websuche.

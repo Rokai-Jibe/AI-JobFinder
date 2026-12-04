@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JobFinder – Admin</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="manifest" href="/static/manifest.webmanifest"><meta name="theme-color" content="#f3efff"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="JobFinder"><meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="/static/auth.css"><link rel="stylesheet" href="/static/account.css"><link rel="stylesheet" href="/static/admin.css"></head>
+<body data-page="admin"><main class="wide admin">
+<header><h1 data-i18n="title">Administration</h1><p><a href="/" data-i18n="back">← Zurück zu JobFinder</a> · <button type="button" class="linklike" data-lang="de">Deutsch</button> · <button type="button" class="linklike" data-lang="en">English</button></p></header>
+<p class="hint" data-i18n="privacy_note"></p>
+<p id="msg" role="alert" aria-live="polite"></p>
+
+<section class="card"><h2 data-i18n="ov_title">Übersicht</h2><div id="stats" class="stats"></div></section>
+
+<section class="card"><h2 data-i18n="lim_title">Kostenlimits</h2><p class="hint" data-i18n="lim_hint"></p>
+<form id="limitsForm" class="inline-form" novalidate>
+<label><span data-i18n="l_run">Pro Lauf (USD)</span><input id="limRun" type="number" min="0" step="0.5" required></label>
+<label><span data-i18n="l_month">Pro Nutzer und Monat (USD)</span><input id="limMonth" type="number" min="0" step="1" required></label>
+<button type="submit" class="primary" data-i18n="save">Speichern</button></form></section>
+
+<section class="card"><h2 data-i18n="inv_title">Einladungen</h2><p class="hint" data-i18n="inv_hint"></p>
+<form id="inviteForm" class="inline-form" novalidate>
+<label><span data-i18n="c_note">Notiz</span><input id="invNote" type="text" maxlength="200"></label>
+<label><span data-i18n="l_days">Gültig (Tage)</span><input id="invDays" type="number" min="1" max="90" value="14"></label>
+<button type="submit" class="primary" data-i18n="inv_create">Code erzeugen</button></form>
+<div id="newCode" class="newcode" hidden></div>
+<div id="invites" class="table-wrap"></div></section>
+
+<section class="card"><h2 data-i18n="usr_title">Benutzer</h2><div id="users" class="table-wrap"></div>
+<h3 data-i18n="usr_new">Benutzer anlegen</h3><p class="hint" data-i18n="usr_new_hint"></p>
+<form id="userForm" class="inline-form" novalidate>
+<label><span data-i18n="c_email">E-Mail</span><input id="uEmail" type="text" autocomplete="off" required></label>
+<label><span data-i18n="l_pw">Passwort (mind. 10 Zeichen)</span><input id="uPw" type="password" autocomplete="new-password" required></label>
+<label><span data-i18n="c_role">Rolle</span><select id="uRole"><option value="user">user</option><option value="admin">admin</option></select></label>
+<button type="submit" class="primary" data-i18n="usr_create">Anlegen</button></form></section>
+
+<section class="card"><h2 data-i18n="mod_title">KI-Modelle</h2><p class="hint" data-i18n="mod_hint"></p><div id="models" class="table-wrap"></div>
+<h3 data-i18n="mod_new">Neues Modell</h3><form id="modelForm" class="inline-form" novalidate>
+<label>ID<input id="mId" type="text" maxlength="64" required></label><label><span data-i18n="c_label">Name</span><input id="mLabel" type="text" maxlength="120" required></label>
+<label><span data-i18n="c_provider">Anbieter</span><select id="mProvider"></select></label><label><span data-i18n="l_model">Modell</span><input id="mModel" type="text" maxlength="120" required></label>
+<label><span data-i18n="l_in">Input $/Mio.</span><input id="mIn" type="number" min="0" step="0.01" value="0"></label><label><span data-i18n="l_out">Output $/Mio.</span><input id="mOut" type="number" min="0" step="0.01" value="0"></label>
+<button type="submit" class="primary" data-i18n="mod_add">Hinzufügen</button></form></section>
+<p class="links"><a href="/account" data-i18n="account">Mein Konto</a></p>
+</main><script src="/static/admin.js" defer></script></body></html>

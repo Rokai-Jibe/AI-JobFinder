@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JobFinder – Konto</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="manifest" href="/static/manifest.webmanifest"><meta name="theme-color" content="#f3efff"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="JobFinder"><meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="/static/auth.css"><link rel="stylesheet" href="/static/account.css"></head>
+<body data-page="account"><main class="wide">
+<header><h1 data-i18n="title">Mein Konto</h1><p><a href="/" data-i18n="back">← Zurück zu JobFinder</a> · <button type="button" class="linklike" data-lang="de">Deutsch</button> · <button type="button" class="linklike" data-lang="en">English</button></p></header>
+<p id="who" class="hint"></p>
+<section class="card"><h2 data-i18n="keys_title">API-Schlüssel</h2>
+<p class="hint" data-i18n="keys_hint"></p><div id="keys"></div><p id="keysMsg" role="alert" aria-live="polite"></p></section>
+<section class="card"><h2 data-i18n="pw_title">Passwort ändern</h2>
+<form id="pwForm" novalidate>
+<label for="pwCurrent" data-i18n="pw_current"></label><input id="pwCurrent" type="password" autocomplete="current-password" required>
+<label for="pwNew" data-i18n="pw_new"></label><input id="pwNew" type="password" autocomplete="new-password" minlength="10" maxlength="128" required>
+<label for="pwNew2" data-i18n="pw_new2"></label><input id="pwNew2" type="password" autocomplete="new-password" required>
+<button type="submit" class="primary" data-i18n="pw_btn"></button><p id="pwMsg" role="alert" aria-live="polite"></p></form></section>
+<section class="card"><h2 data-i18n="data_title">Meine Daten</h2><p class="hint" data-i18n="data_hint"></p>
+<a class="btnlink" href="/api/account/export" data-i18n="export_btn">Daten als JSON exportieren</a></section>
+<section class="card"><h2 data-i18n="imp_title">Daten importieren</h2><p class="hint" data-i18n="imp_hint"></p>
+<label for="impFile" data-i18n="imp_file">Datei jobfinder.db</label><input id="impFile" type="file" accept=".db,.sqlite,.sqlite3,application/octet-stream">
+<fieldset class="impmode"><legend data-i18n="imp_mode">Modus</legend>
+<label class="radio"><input type="radio" name="impMode" value="merge" checked> <span data-i18n="imp_merge">Ergänzen (empfohlen): fehlende Firmen, Stellen und Kosten hinzufügen – nichts Vorhandenes wird verändert</span></label>
+<label class="radio"><input type="radio" name="impMode" value="replace"> <span data-i18n="imp_replace">Ersetzen: meine aktuellen Firmen, Stellen und Kosten zuerst löschen</span></label></fieldset>
+<label class="radio"><input id="impSettings" type="checkbox" checked> <span data-i18n="imp_settings">Profil, Kriterien und Standort übernehmen (bei „Ergänzen“ nur, wenn sie noch leer sind)</span></label>
+<button type="button" id="impPreview" class="primary" data-i18n="imp_preview">Vorschau anzeigen</button>
+<div id="impResult" class="impresult" hidden></div>
+<div id="impReplaceBox" class="impwarn" hidden><label class="radio"><input id="impConfirm" type="checkbox"> <span data-i18n="imp_confirm">Ich habe verstanden: Meine aktuellen Firmen, Stellen und Kosten werden gelöscht (Tipp: vorher oben als JSON exportieren).</span></label></div>
+<button type="button" id="impGo" class="primary" hidden data-i18n="imp_go">Jetzt importieren</button>
+<p id="impMsg" role="alert" aria-live="polite"></p></section>
+<section class="card danger"><h2 data-i18n="del_title">Konto löschen</h2><p class="hint" data-i18n="del_hint"></p>
+<form id="delForm" novalidate><label for="delPw" data-i18n="del_pw"></label><input id="delPw" type="password" autocomplete="current-password" required>
+<button type="submit" class="dangerbtn" data-i18n="del_btn"></button><p id="delMsg" role="alert" aria-live="polite"></p></form></section>
+<p class="links"><button type="button" class="linklike" id="logout" data-i18n="logout">Abmelden</button></p>
+</main><script src="/static/account.js" defer></script></body></html>

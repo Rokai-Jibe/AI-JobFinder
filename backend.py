@@ -5,13 +5,10 @@ import os
 import re
 import time
 import threading
-import ipaddress
-import socket
 from urllib.parse import urljoin, urlparse
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -21,39 +18,40 @@ from io import BytesIO
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
+from jobfinder import budget, keys, netguard, polite, tasks
+from jobfinder.browser import close_browser, launch_browser
+from jobfinder.runctx import REASSESS_STATE, REASSESS_STOP, STATE, STOP_EVENT
+from jobfinder.context import current_user_id
+from jobfinder.config import get_settings as app_config
+from jobfinder.logsafe import redact, safe_error
 import db
 import llm
 import classifier
 from crawler import Crawler, visible_text
 
 BASE = Path(__file__).parent
-load_dotenv(BASE / ".env")
-STATE = {"running": False, "status": "idle", "done": 0, "total": 0, "current": "", "log": [],
-         "run_started": 0.0, "calls": 0, "skipped": 0, "input_tokens": 0, "output_tokens": 0,
-         "estimated_usd": 0.0, "model": None}
-STOP_EVENT = None
-ACTIVE_COMPANY_TASKS = set()
 STATE_LOCK = threading.Lock()
+COMPANY_TIMEOUT = max(5, int(os.getenv("COMPANY_TIMEOUT_SECONDS", "900")))   # chien de garde par entreprise
 
 
 
 @asynccontextmanager
 async def lifespan(app):
-    defaults = {
-        "criteria": (BASE / "default_criteria.txt").read_text(encoding="utf-8")
-                    if (BASE / "default_criteria.txt").exists() else "",
-        "profile": (BASE / "default_profile.txt").read_text(encoding="utf-8")
-                   if (BASE / "default_profile.txt").exists() else "",
-    }
-    db.init(BASE / "companies.json", default_settings=defaults)
+    # Les tables sont créées par Alembic (migrations/). Aucun jeu de données de départ : chaque compte démarre vide.
     yield
 
 
 app = FastAPI(lifespan=lifespan)
 
 
-class SearchRequest(BaseModel):
+class StrictModel(BaseModel):
+    """Toute requête refuse les champs inconnus (pas de « mass assignment ») et nettoie les espaces autour des textes."""
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+
+
+class SearchRequest(StrictModel):
     profile: str = Field(min_length=1, max_length=8000)
     criteria: str = Field(default="", max_length=4000)
     tags: list[str] = Field(default_factory=list, max_length=50)
@@ -62,34 +60,37 @@ class SearchRequest(BaseModel):
     company_urls: list[str] = Field(default_factory=list, max_length=2000)
     company_selection_active: bool = False
     use_browser: bool = True
-    model: str = "claude-haiku-5-5"
-    complex_model: str | None = None
+    model: str = Field(default="claude-haiku-5-5", max_length=120)
+    complex_model: str | None = Field(default=None, max_length=120)
     force: bool = False
-    home_location: str | None = None
+    home_location: str | None = Field(default=None, max_length=300)
     parallelism: int = Field(default=4, ge=1, le=8)
     save_all_jobs: bool = True
+    accept_cost: bool = False   # confirmation explicite si le coût estimé dépasse le plafond par lancement
+    max_pages: int | None = Field(default=None, ge=1, le=100)       # pages de liste par entreprise (vide = valeur par défaut du serveur)
+    max_offers: int | None = Field(default=None, ge=1, le=5000)     # offres par entreprise (vide = valeur par défaut du serveur)
 
 
-class ClassificationRequest(BaseModel):
-    model: str = "claude-haiku-5-5"
+class ClassificationRequest(StrictModel):
+    model: str = Field(default="claude-haiku-5-5", max_length=120)
     force: bool = False
 
 
-class BrancheRequest(BaseModel):
+class BrancheRequest(StrictModel):
     url: str = Field(min_length=1, max_length=2048)
     branche: str | None = None
 
 
-class BulkActiveRequest(BaseModel):
+class BulkActiveRequest(StrictModel):
     urls: list[str] = Field(default_factory=list, max_length=10000)
     active: bool
 
 
-class StatusRequest(BaseModel):
+class StatusRequest(StrictModel):
     status: str = Field(min_length=1, max_length=32)
 
 
-class CompanyRequest(BaseModel):
+class CompanyRequest(StrictModel):
     name: str = Field(min_length=1, max_length=200)
     url: str = Field(min_length=1, max_length=2048)
     ort: str = Field(default="", max_length=200)
@@ -112,7 +113,7 @@ class CompanyEditRequest(CompanyRequest):
     employees_class: str = Field(default="", max_length=30)
 
 
-class ManualJobRequest(BaseModel):
+class ManualJobRequest(StrictModel):
     company: str = Field(min_length=1, max_length=200)
     company_url: str = Field(default="", max_length=2048)
     title: str = Field(min_length=1, max_length=300)
@@ -129,18 +130,18 @@ class ManualJobRequest(BaseModel):
     model_used: str = Field(default="manuell", max_length=120)
 
 
-class ReassessRequest(BaseModel):
+class ReassessRequest(StrictModel):
     model: str = Field(min_length=1, max_length=120)
     overwrite_manual: bool = False
 
 
-class ManualJobAnalyzeRequest(BaseModel):
+class ManualJobAnalyzeRequest(StrictModel):
     url: str = Field(min_length=8, max_length=2048)
     company: str = Field(default="", max_length=200)
     model: str = Field(min_length=1, max_length=120)
 
 
-class JobEditRequest(BaseModel):
+class JobEditRequest(StrictModel):
     title: str | None = Field(default=None, max_length=300)
     score: int | None = Field(default=None, ge=0, le=100)
     score_profile: int | None = Field(default=None, ge=0, le=100)
@@ -152,18 +153,18 @@ class JobEditRequest(BaseModel):
     note: str | None = Field(default=None, max_length=10000)
 
 
-class SizeEstimateRequest(BaseModel):
+class SizeEstimateRequest(StrictModel):
     mode: str = Field(default="free", pattern="^(free|ai)$")
-    model: str = "claude-haiku-5-5"
+    model: str = Field(default="claude-haiku-5-5", max_length=120)
     all_companies: bool = False
 
 
-class SettingsRequest(BaseModel):
+class SettingsRequest(StrictModel):
     home_location: str = Field(default="Stadt, Land", min_length=1, max_length=300)
     max_minutes: int = Field(default=35, ge=1, le=240)
 
 
-class TextSettingsRequest(BaseModel):
+class TextSettingsRequest(StrictModel):
     profile: str = Field(max_length=8000)
     criteria: str = Field(max_length=4000)
 
@@ -177,9 +178,14 @@ Zusatz-Tags: {tags}
 Suchstandort (nur Kontext): {home_location}
 """
 COMPANY_PROMPT = "Firma: {company}\nKarriereseiten-URL (Basis für relative Stellenlinks): {company_url}\nKarriereseitentext: {text}"
-MAX_LISTING_PAGES = max(1, min(int(os.getenv("JOBFINDER_MAX_PAGES", "60")), 100))
-MAX_LISTING_OFFERS = max(1, min(int(os.getenv("JOBFINDER_MAX_OFFERS", "1500")), 5000))
-LISTING_PAGE_TIMEOUT = max(5, min(int(os.getenv("JOBFINDER_PAGE_TIMEOUT", "45")), 60))
+MAX_LISTING_PAGES = app_config().crawl_max_pages
+MAX_LISTING_OFFERS = app_config().crawl_max_offers
+LISTING_PAGE_TIMEOUT = app_config().crawl_page_timeout
+
+
+def _crawl_limits(req):
+    """(pages, offres) par entreprise : le choix de l'utilisateur, sinon la valeur par défaut du serveur ; plafonds absolus 100 / 5000."""
+    return min(req.max_pages or MAX_LISTING_PAGES, 100), min(req.max_offers or MAX_LISTING_OFFERS, 5000)
 
 
 def load_companies():
@@ -187,6 +193,7 @@ def load_companies():
 
 
 def log(message):
+    message = redact(message)
     print(message)
     STATE["log"].append(message)
     STATE["log"] = STATE["log"][-200:]
@@ -317,7 +324,7 @@ async def analyze_with_repair(company, text, req, model_id):
                 model = llm.model_info(model_id)
                 STATE["estimated_usd"] += (input_tokens * model["input_usd_per_million"] + output_tokens * model["output_usd_per_million"]) / 1_000_000
             try: payload=parse_job_payload(result)
-            except Exception as exc: raise ValueError(f"JSON unbrauchbar nach Reparaturversuch: {exc}") from first
+            except Exception as exc: raise ValueError(f"JSON unbrauchbar nach Reparaturversuch: {safe_error(exc)}") from first
         merged.extend(payload)
     unique=[];seen=set()
     for job in merged:
@@ -396,7 +403,7 @@ async def _score_listing_batch(company, rows, req, model_id):
     except Exception as exc:
         result = []
         for row in tagged:
-            diagnostics[row["jobfinder_id"]] = f"KI-Antwort nicht lesbar: {type(exc).__name__}: {exc}"
+            diagnostics[row["jobfinder_id"]] = f"KI-Antwort nicht lesbar: {safe_error(exc)}"
 
     matched, failed = [], []
     for row in tagged:
@@ -429,7 +436,7 @@ async def _score_listing_batch(company, rows, req, model_id):
                             "score_profile": _optional_score(candidate, ("score_profile", "profile_score", "scoreProfile")),
                             "score_criteria": _optional_score(candidate, ("score_criteria", "criteria_score", "scoreCriteria"))})
         except (TypeError, ValueError, OverflowError) as exc:
-            diagnostics[jid] = f"{exc}; Rohantwort: {_short_raw(candidate)}"
+            diagnostics[jid] = f"{redact(str(exc))}; Rohantwort: {redact(_short_raw(candidate))}"
             failed.append(row)
 
     if not failed:
@@ -473,7 +480,7 @@ async def _score_listing_batch(company, rows, req, model_id):
         retry_issue = "Einzel-Retry enthielt keine eindeutig zuordenbare Stelle"
         retry_raw = _short_raw(retry)
     except Exception as exc:
-        retry_issue = f"Einzel-Retry {type(exc).__name__}: {exc}"
+        retry_issue = f"Einzel-Retry {safe_error(exc)}"
         retry_raw = _short_raw(candidate) if candidate is not None else ""
 
     reason = f"{first_issue}; {retry_issue}" + (f"; Retry-Rohantwort: {retry_raw}" if retry_raw else "")
@@ -483,17 +490,6 @@ async def _score_listing_batch(company, rows, req, model_id):
              "reason": f"Nicht bewertbar: {reason}", "tags_matched": []}]
 
 
-def _consume_task_exception(task):
-    """Retrieve unexpected background-task exceptions rather than leaving asyncio warnings."""
-    try:
-        exc = task.exception()
-    except asyncio.CancelledError:
-        return
-    if exc is not None:
-        log(f"Unerwarteter Hintergrundfehler: {type(exc).__name__}: {exc}")
-        STATE.update(running=False, status="failed", current="")
-
-
 def _finish_run():
     if STATE["model"]:
         db.save_run_totals(STATE["run_started"], STATE["model"], STATE["calls"], STATE["skipped"],
@@ -501,20 +497,17 @@ def _finish_run():
 
 
 async def run_search(req: SearchRequest):
-    global ACTIVE_COMPANY_TASKS
     STATE.update(running=True, status="running", done=0, total=0, log=[], run_started=time.time(), current="",
                  calls=0, skipped=0, input_tokens=0, output_tokens=0, estimated_usd=0.0, model=req.model)
     crawler = None
     try:
-        companies = [c for c in load_companies() if c.get("active", 1)
-                     and (not req.company_selection_active or c["url"] in req.company_urls)
-                     and (req.company_selection_active or not c.get("no_careers"))
-                     and (c.get("minutes") is None or c["minutes"] <= req.max_minutes)]
+        companies = _search_companies(req)
         STATE["total"] = len(companies)
         crawler = Crawler(use_browser=req.use_browser)
         await crawler.start()
         settings_hash = _settings_hash(req)
-        log(f"Crawl-Limits: {MAX_LISTING_PAGES} Seiten/Firma, {MAX_LISTING_OFFERS} Angebote/Firma, {LISTING_PAGE_TIMEOUT}s/Seite; Speicherung: {'alle Stellen' if req.save_all_jobs else 'nur Score >= Mindestwert'}")
+        max_pages, max_offers = _crawl_limits(req)
+        log(f"Crawl-Limits: {max_pages} Seiten/Firma, {max_offers} Angebote/Firma, {LISTING_PAGE_TIMEOUT}s/Seite; Speicherung: {'alle Stellen' if req.save_all_jobs else 'nur Score >= Mindestwert'}")
         queue = asyncio.Queue()
         for company in companies: queue.put_nowait(company)
         active_names = set()
@@ -526,8 +519,8 @@ async def run_search(req: SearchRequest):
             try:
                 explicit = company.get("career_url") or ""
                 root = explicit.strip() or company["url"]
-                result = await crawler.crawl_jobs(root, max_pages=MAX_LISTING_PAGES,
-                                                  max_offers=MAX_LISTING_OFFERS,
+                result = await crawler.crawl_jobs(root, max_pages=max_pages,
+                                                  max_offers=max_offers,
                                                   page_timeout=LISTING_PAGE_TIMEOUT)
                 rows = result["jobs"]
                 # A direct manually supplied URL is treated as a listing, never followed into
@@ -582,7 +575,7 @@ async def run_search(req: SearchRequest):
                         scored = await asyncio.wait_for(_score_listing_batch(company, identified, req, selected_model), timeout=180)
                     except Exception as exc:
                         scored = []
-                        log(f"⚠ {company['name']}: Bewertungsfehler für {len(batch)} Angebote: {type(exc).__name__}: {exc}; Angebote nicht als bewertet gezählt")
+                        log(f"⚠ {company['name']}: Bewertungsfehler für {len(batch)} Angebote: {safe_error(exc)}; Angebote nicht als bewertet gezählt")
                     by_url = {str(j.get("url") or "").casefold(): j for j in scored if isinstance(j, dict)}
                     by_title = {re.sub(r"\W+", " ", str(j.get("title") or "")).strip().casefold(): j for j in scored if isinstance(j, dict)}
                     for row in batch:
@@ -618,8 +611,8 @@ async def run_search(req: SearchRequest):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                db.set_company_crawl(company["url"], "Fehler", f"{type(exc).__name__}: {exc}")
-                log(f"✗ {company['name']}: {type(exc).__name__}: {exc}; URL {getattr(crawler,'last_career_url',root if 'root' in locals() else company['url'])}")
+                db.set_company_crawl(company["url"], "Fehler", f"{safe_error(exc)}")
+                log(f"✗ {company['name']}: {safe_error(exc)}; URL {getattr(crawler,'last_career_url',root if 'root' in locals() else company['url'])}")
             finally:
                 active_names.discard(company["name"]); update_current()
                 STATE["done"] += 1
@@ -629,30 +622,29 @@ async def run_search(req: SearchRequest):
                 try: company = queue.get_nowait()
                 except asyncio.QueueEmpty: return
                 try:
-                    if not STOP_EVENT.is_set(): await asyncio.wait_for(process(company), timeout=10800)
+                    if not STOP_EVENT.is_set(): await asyncio.wait_for(process(company), timeout=COMPANY_TIMEOUT)
                 except asyncio.TimeoutError:
-                    log(f"⏱ {company['name']}: harte 10800-s-Firmengrenze; übersprungen, kein Keine-Karriereseite-Flag gesetzt")
+                    log(f"⏱ {company['name']}: Zeitlimit von {COMPANY_TIMEOUT}s überschritten (Seite blockiert?); übersprungen, weiter mit der nächsten Firma")
+                    db.set_company_crawl(company["url"], "Zeitlimit", f"Abgebrochen nach {COMPANY_TIMEOUT}s; bisher gefundene Stellen bleiben gespeichert")
                     # The process coroutine's finally block increments done after cancellation.
                 finally:
                     queue.task_done()
 
         workers = [asyncio.create_task(worker(), name=f"jobfinder-worker-{i+1}")
-                   for i in range(min(req.parallelism, len(companies)))]
-        ACTIVE_COMPANY_TASKS = set(workers)
+                   for i in range(min(req.parallelism, app_config().max_parallelism, len(companies)))]
         await asyncio.gather(*workers)
     except Exception as exc:
         STATE["status"] = "failed"
-        log(f"Fehler im Lauf: {type(exc).__name__}: {exc}")
+        log(f"Fehler im Lauf: {safe_error(exc)}")
     finally:
-        ACTIVE_COMPANY_TASKS = set()
         if crawler is not None:
             try: await crawler.stop()
-            except Exception as exc: log(f"Crawler-Aufräumen: {type(exc).__name__}: {exc}")
+            except Exception as exc: log(f"Crawler-Aufräumen: {safe_error(exc)}")
         stopped = bool(STOP_EVENT and STOP_EVENT.is_set())
         if STATE["status"] != "failed": STATE["status"] = "stopped" if stopped else "completed"
         STATE.update(running=False, current="")
         try: _finish_run()
-        except Exception as exc: log(f"Statistik konnte nicht gespeichert werden: {type(exc).__name__}: {exc}")
+        except Exception as exc: log(f"Statistik konnte nicht gespeichert werden: {safe_error(exc)}")
         log("Gestoppt." if stopped else "Fertig." if STATE["status"] == "completed" else "Lauf fehlgeschlagen.")
 
 
@@ -666,23 +658,8 @@ _WIKIDATA_LAST = 0.0
 
 
 def _safe_company_url(value):
-    """Accept only public HTTP(S) targets; never fetch local/private IP hosts."""
-    parsed = urlparse(str(value or ""))
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
-        return None
-    host = parsed.hostname.rstrip(".").lower()
-    if host == "localhost" or host.endswith((".localhost", ".local")):
-        return None
-    try:
-        addresses = {ipaddress.ip_address(host)}
-    except ValueError:
-        try:
-            addresses = {ipaddress.ip_address(info[4][0]) for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
-        except (OSError, ValueError):
-            addresses = set()
-    if addresses and any(not address.is_global for address in addresses):
-        return None
-    return parsed.geturl()
+    """Public HTTP(S) target only (netguard : IP privées, IPv6, noms internes, ports, identifiants refusés)."""
+    return netguard.safe_url(value)
 
 
 def _extract_company_text(html):
@@ -730,7 +707,7 @@ def _employee_jsonld(html):
                 z=visit(v)
                 if z is not None:return z
         return None
-    for tag in soup.find_all("script",attrs={"type":re.compile("ld\+json",re.I)}):
+    for tag in soup.find_all("script",attrs={"type":re.compile(r"ld\+json",re.I)}):
         try:z=visit(json.loads(tag.string or tag.get_text()))
         except Exception:continue
         if z is not None:return z
@@ -768,49 +745,44 @@ def _size_reply_item(result, company_id):
     return {}
 
 
-async def _fetch_company_research(client, company):
+async def _fetch_company_research(gate, company):
+    """Pages publiques de l'entreprise (même domaine). Renvoie (extraits texte, message d'erreur, {url: html} pour JSON-LD)."""
     base = _safe_company_url(company.get("url"))
-    if not base: return [], "Website-URL ungültig oder nicht öffentlich erreichbar"
+    if not base: return [], "Website-URL ungültig oder nicht öffentlich erreichbar", {}
     urls = [base]
     career = _safe_company_url(company.get("career_url"))
     if career and urlparse(career).hostname == urlparse(base).hostname: urls.append(career)
-    texts, seen = [], set()
+    texts, seen, pages_html = [], set(), {}
     for index in range(6):
         if STOP_EVENT and STOP_EVENT.is_set(): break
         target = urls[index] if index < len(urls) else None
         if target is None: break
         try:
-            async with client.stream("GET", target, headers={"User-Agent":"JobFinder-size-research/1.0 (company website lookup)"}) as response:
-                response.raise_for_status()
-                content_type = response.headers.get("content-type", "").lower()
-                if "html" not in content_type and "text/" not in content_type: continue
-                chunks = []
-                total = 0
-                async for chunk in response.aiter_bytes():
-                    total += len(chunk)
-                    if total > SIZE_MAX_PAGE_BYTES: break
-                    chunks.append(chunk)
-                html = b"".join(chunks).decode(response.encoding or "utf-8", errors="replace")
-                page_text = _extract_company_text(html)
-                if page_text: texts.append((str(response.url), page_text[:5000]))
-                if index == 0:
-                    soup = BeautifulSoup(html, "html.parser")
-                    for link in soup.find_all("a", href=True):
-                        label = (link.get_text(" ", strip=True) + " " + link["href"]).lower()
-                        if any(term in label for term in SIZE_LINK_TERMS):
-                            candidate = _safe_company_url(urljoin(str(response.url), link["href"]))
-                            if candidate and urlparse(candidate).hostname == urlparse(base).hostname and candidate not in urls:
-                                urls.append(candidate)
-                                if len(urls) >= 7: break
-        except (httpx.HTTPError, UnicodeError, ValueError) as exc:
-            log(f"  Website {target}: {type(exc).__name__}: {exc}")
+            response = await gate.get(target, SIZE_MAX_PAGE_BYTES)
+            if response.status >= 400: continue
+            if "html" not in response.content_type and "text/" not in response.content_type: continue
+            html = response.text
+            pages_html[response.url] = html
+            page_text = _extract_company_text(html)
+            if page_text: texts.append((response.url, page_text[:5000]))
+            if index == 0:
+                soup = BeautifulSoup(html, "html.parser")
+                for link in soup.find_all("a", href=True):
+                    label = (link.get_text(" ", strip=True) + " " + link["href"]).lower()
+                    if any(term in label for term in SIZE_LINK_TERMS):
+                        candidate = _safe_company_url(urljoin(response.url, link["href"]))
+                        if candidate and urlparse(candidate).hostname == urlparse(base).hostname and candidate not in urls:
+                            urls.append(candidate)
+                            if len(urls) >= 7: break
+        except polite.RobotsDenied as exc:
+            log(f"  Website {target}: {exc}")
         except Exception as exc:
-            log(f"  Website {target}: {type(exc).__name__}: {exc}")
+            log(f"  Website {target}: {safe_error(exc)}")
     combined=[]
     for url, text in texts:
         if text not in seen:
             seen.add(text); combined.append(f"Quelle: {url}\n{text}")
-    return combined, ""
+    return combined, "", pages_html
 
 
 async def run_size_estimation(req: SizeEstimateRequest):
@@ -841,22 +813,20 @@ async def run_size_estimation(req: SizeEstimateRequest):
         await account(inp,out,calls)
         return result
 
-    async def process(client, company):
+    async def process(client, gate, company):
         name=company.get("name", "(unbekannt)")
         async with semaphore:
             if STOP_EVENT and STOP_EVENT.is_set(): return
             STATE["current"]=name
             try:
-                pages, _ = await _fetch_company_research(client, company)
+                pages, _, pages_html = await _fetch_company_research(gate, company)
                 research="\n\n".join(pages)[:SIZE_TEXT_LIMIT]
                 estimate=None;confidence="mittel";note="";source=""
-                # JSON-LD lookup over the same small set of internal research pages.
-                for url,_ in pages:
-                    try:
-                        r=await client.get(url,headers={"User-Agent":"JobFinder-size-research/1.0 (website facts)"})
-                        if r.status_code<400 and "html" in r.headers.get("content-type","").lower(): estimate=_employee_jsonld(r.text[:SIZE_MAX_PAGE_BYTES])
-                        if estimate is not None:source="Website (JSON-LD)";note="schema.org numberOfEmployees";break
-                    except Exception:continue
+                # JSON-LD : sur les pages déjà téléchargées (aucune seconde requête).
+                for page_url_,html_ in pages_html.items():
+                    try: estimate=_employee_jsonld(html_[:SIZE_MAX_PAGE_BYTES])
+                    except Exception: estimate=None
+                    if estimate is not None:source="Website (JSON-LD)";note="schema.org numberOfEmployees";break
                 if estimate is None and research:
                     item=_employee_regex(research)
                     if item:estimate=item["employees_estimate"];source="Website (Regex)";note=item["note"]
@@ -872,7 +842,7 @@ async def run_size_estimation(req: SizeEstimateRequest):
                             if isinstance(estimate,bool) or not isinstance(estimate,int) or not 0<=estimate<=10_000_000:estimate=None
                             confidence=str(item.get("confidence") or "niedrig")[:30];note=str(item.get("note") or "")[:700]
                             if estimate is not None:source="Website · KI-Modell"
-                        except Exception as exc:log(f"  {name}: Website-KI fehlgeschlagen: {type(exc).__name__}: {exc}")
+                        except Exception as exc:log(f"  {name}: Website-KI fehlgeschlagen: {safe_error(exc)}")
                     if estimate is None and not (STOP_EVENT and STOP_EVENT.is_set()):
                         try:
                             prompt=f"Vorsichtige Mitarbeiterzahl aus Modellwissen für {name} ({company.get('ort') or 'Ort unbekannt'}), bei Unsicherheit null. JSON: employees_estimate, confidence, note."
@@ -881,7 +851,7 @@ async def run_size_estimation(req: SizeEstimateRequest):
                             if isinstance(estimate,bool) or not isinstance(estimate,int) or not 0<=estimate<=10_000_000:estimate=None
                             confidence=str(item.get("confidence") or "niedrig")[:30];note=str(item.get("note") or "")[:500]
                             if estimate is not None:source="Modellwissen · "+req.model
-                        except Exception as exc:log(f"  {name}: Modellwissen-Fallback fehlgeschlagen: {type(exc).__name__}: {exc}")
+                        except Exception as exc:log(f"  {name}: Modellwissen-Fallback fehlgeschlagen: {safe_error(exc)}")
                 if STOP_EVENT and STOP_EVENT.is_set(): return
                 if estimate is not None:
                     summary=f"Konfidenz: {confidence}. {note}"[:2900]
@@ -892,17 +862,18 @@ async def run_size_estimation(req: SizeEstimateRequest):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                log(f"✗ {name}: {type(exc).__name__}: {exc}; nächste Firma wird fortgesetzt")
+                log(f"✗ {name}: {safe_error(exc)}; nächste Firma wird fortgesetzt")
             finally:
                 STATE["done"]+=1
 
     try:
-        async with httpx.AsyncClient(timeout=timeout, limits=limits, follow_redirects=True) as client:
-            tasks=[asyncio.create_task(process(client, c)) for c in targets]
+        async with netguard.make_client(timeout=timeout, limits=limits, follow_redirects=True) as client:
+            gate=polite.PoliteGate(client)
+            tasks=[asyncio.create_task(process(client, gate, c)) for c in targets]
             for task in asyncio.as_completed(tasks):
                 try: await task
                 except asyncio.CancelledError: pass
-                except Exception as exc: log(f"Einzelfehler: {type(exc).__name__}: {exc}")
+                except Exception as exc: log(f"Einzelfehler: {safe_error(exc)}")
                 if STOP_EVENT and STOP_EVENT.is_set():
                     for pending in tasks:
                         if not pending.done(): pending.cancel()
@@ -911,7 +882,7 @@ async def run_size_estimation(req: SizeEstimateRequest):
         STATE["status"]="stopped" if STOP_EVENT and STOP_EVENT.is_set() else "completed"
         log("Firmengrößenschätzung gestoppt." if STATE["status"]=="stopped" else "Firmengrößenschätzung abgeschlossen.")
     except Exception as exc:
-        STATE["status"]="failed";log(f"Firmengrößenschätzung fehlgeschlagen: {type(exc).__name__}: {exc}")
+        STATE["status"]="failed";log(f"Firmengrößenschätzung fehlgeschlagen: {safe_error(exc)}")
     finally:
         STATE.update(running=False,current="");_finish_run()
 
@@ -926,7 +897,7 @@ async def run_classification(req: ClassificationRequest):
         log("Branchensortierung gestoppt." if STOP_EVENT.is_set() else "Branchensortierung fertig.")
     except Exception as exc:
         STATE["status"] = "failed"
-        log(f"Fehler bei der Branchensortierung: {type(exc).__name__}: {exc}")
+        log(f"Fehler bei der Branchensortierung: {safe_error(exc)}")
     finally:
         STATE.update(running=False, current="")
         _finish_run()
@@ -940,7 +911,8 @@ async def run_company_discovery(max_minutes):
         home = db.get_setting("home_location", "Stadt, Land")
         log(f"Unternehmen werden für {home} und bis {max_minutes} Fahrminuten gesucht …")
         def discovery_log(message): log(f"Discovery: {message}")
-        discovered = await discover_companies(max_minutes, home_location=home, stop_event=STOP_EVENT, progress=discovery_log)
+        google_key = keys.get_plain_key(current_user_id(), "google_maps")   # clé de CET utilisateur, déchiffrée maintenant
+        discovered = await discover_companies(max_minutes, home_location=home, stop_event=STOP_EVENT, progress=discovery_log, google_key=google_key)
         STATE["total"] = len(discovered)
         added = 0
         for company in discovered:
@@ -956,7 +928,7 @@ async def run_company_discovery(max_minutes):
         log("Entdeckung abgebrochen; bisherige Firmen bleiben erhalten.")
     except Exception as exc:
         STATE["status"] = "failed"
-        log(f"Fehler bei der Entdeckung; vorhandene Firmen bleiben erhalten: {type(exc).__name__}: {exc}")
+        log(f"Fehler bei der Entdeckung; vorhandene Firmen bleiben erhalten: {safe_error(exc)}")
     finally:
         STATE.update(running=False, current="")
 
@@ -976,22 +948,24 @@ def categories():
     return db.categories()
 
 
+def _enqueue(kind, params):
+    """Met la tâche dans la file de l'utilisateur ; une seule tâche active (en attente ou en cours) par utilisateur."""
+    try:
+        r = tasks.enqueue(current_user_id(), kind, params)
+    except tasks.ActiveTaskExists:
+        raise HTTPException(409, "Du hast bereits eine laufende oder wartende Aufgabe. Bitte warten oder zuerst stoppen.")
+    return {"started": True, "task_id": r["task_id"], "queued": r["queue_position"] is not None, "queue_position": r["queue_position"]}
+
+
 @app.post("/api/companies/estimate-size")
 async def estimate_company_sizes(body: SizeEstimateRequest):
-    global STOP_EVENT
-    if STATE["running"]: raise HTTPException(409, "Ein anderer Lauf ist bereits aktiv")
     if body.mode == "ai":
-        try: model=llm.model_info(body.model)
+        try: llm.ensure_model_usable(body.model)
         except ValueError as exc: raise HTTPException(400, str(exc))
-        env=model.get("api_key_env")
-        if env and not os.environ.get(env): raise HTTPException(400, f"{env} ist nicht gesetzt")
-    STOP_EVENT=asyncio.Event()
-    task=asyncio.create_task(run_size_estimation(body))
-    task.add_done_callback(_consume_task_exception)
-    return {"started": True}
+    return _enqueue("size", body.model_dump())
 
 
-@app.put("/api/companies/{company_id}")
+@app.put("/api/companies/{company_id:int}")
 def edit_company(company_id: int, body: CompanyEditRequest):
     name, url, career_url = body.name.strip(), body.url.strip(), body.career_url.strip()
     if url and not re.match(r"^https?://", url, re.I): url = "https://" + url
@@ -999,9 +973,8 @@ def edit_company(company_id: int, body: CompanyEditRequest):
     from urllib.parse import urlparse
     for value in (url, career_url):
         if value:
-            parsed = urlparse(value)
-            if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
-                raise HTTPException(400, "Ungültige oder unsichere HTTP(S)-URL")
+            if not _safe_company_url(value):
+                raise HTTPException(400, "Ungültige oder unsichere HTTP(S)-URL (öffentliche Adresse erforderlich)")
     if body.contact_email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", body.contact_email.strip()):
         raise HTTPException(400, "Ungültige Kontakt-E-Mail")
     vals = body.model_dump() if hasattr(body, "model_dump") else body.dict()
@@ -1017,7 +990,7 @@ def edit_company(company_id: int, body: CompanyEditRequest):
     return {"ok": True}
 
 
-class NoCareersRequest(BaseModel):
+class NoCareersRequest(StrictModel):
     url: str | None = None
 
 
@@ -1034,9 +1007,8 @@ def create_company(body: CompanyRequest):
     if not re.match(r"^https?://", url, re.I):
         url = "https://" + url
     from urllib.parse import urlparse
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
-        raise HTTPException(400, "Ungültige oder unsichere HTTP(S)-URL")
+    if not _safe_company_url(url):
+        raise HTTPException(400, "Ungültige oder unsichere HTTP(S)-URL (öffentliche Adresse erforderlich)")
     try:
         added = db.add_company({"name": name, "url": url, "ort": body.ort})
     except ValueError as exc:
@@ -1046,17 +1018,13 @@ def create_company(body: CompanyRequest):
     return {"ok": True, "company": {"name": name, "url": url, "ort": body.ort.strip()}}
 
 
-@app.get("/api/models")
-def models():
-    return {"models": llm.model_availability(), "pricing_note": json.loads(llm.CONFIG_PATH.read_text(encoding="utf-8")).get("pricing_note", "")}
-
-
 @app.get("/api/settings")
 def get_settings():
     return {"home_location": db.get_setting("home_location", "Stadt, Land"),
             "max_minutes": db.get_setting("max_minutes", 35),
             "profile": db.get_setting("profile", ""),
-            "criteria": db.get_setting("criteria", "")}
+            "criteria": db.get_setting("criteria", ""),
+            "crawl_defaults": {"max_pages": MAX_LISTING_PAGES, "max_offers": MAX_LISTING_OFFERS, "page_limit": 100, "offer_limit": 5000}}
 
 
 @app.put("/api/settings")
@@ -1075,27 +1043,17 @@ def update_text_settings(body: TextSettingsRequest):
 
 @app.post("/api/settings/reset-texts")
 def reset_text_settings():
-    """Reset profile and criteria to editable project text files."""
-    defaults = {}
-    for key, filename in (("profile", "default_profile.txt"), ("criteria", "default_criteria.txt")):
-        path = BASE / filename
-        defaults[key] = path.read_text(encoding="utf-8") if path.exists() else ""
-    db.set_settings(defaults)
+    """Vide le profil et les critères (le texte d'aide de l'interface explique quoi écrire)."""
+    db.set_settings({"profile": "", "criteria": ""})
     return get_settings()
 
 
 @app.post("/api/companies/discover")
 async def discover_companies_route(max_minutes: int | None = None):
-    global STOP_EVENT
-    if STATE["running"]:
-        raise HTTPException(409, "Ein Lauf ist bereits aktiv")
     minutes = max_minutes if max_minutes is not None else int(db.get_setting("max_minutes", 35))
     if not 1 <= minutes <= 240:
         raise HTTPException(400, "Fahrzeit muss 1–240 Minuten betragen")
-    STOP_EVENT = asyncio.Event()
-    task = asyncio.create_task(run_company_discovery(minutes))
-    task.add_done_callback(_consume_task_exception)
-    return {"started": True}
+    return _enqueue("discover", {"max_minutes": minutes})
 
 
 @app.put("/api/companies/branche")
@@ -1115,71 +1073,79 @@ def bulk_company_active(body: BulkActiveRequest):
 
 @app.post("/api/classify")
 async def classify_route(req: ClassificationRequest):
-    global STOP_EVENT
-    if STATE["running"]:
-        raise HTTPException(409, "Ein Lauf ist bereits aktiv")
     try:
-        model = llm.model_info(req.model)
+        llm.ensure_model_usable(req.model)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    env = model.get("api_key_env")
-    if env and not os.environ.get(env):
-        raise HTTPException(400, f"Modell nicht verfügbar: {env} ist nicht gesetzt")
-    STOP_EVENT = asyncio.Event()
-    task = asyncio.create_task(run_classification(req))
-    task.add_done_callback(_consume_task_exception)
-    return {"started": True}
+    return _enqueue("classify", req.model_dump())
+
+
+def _search_companies(req):
+    return [c for c in load_companies() if c.get("active", 1)
+            and (not req.company_selection_active or c["url"] in req.company_urls)
+            and (req.company_selection_active or not c.get("no_careers"))
+            and (c.get("minutes") is None or c["minutes"] <= req.max_minutes)]
+
+
+def _cost_preview(req):
+    info = llm.ensure_model_usable(req.model)
+    n = len(_search_companies(req))
+    est = budget.estimate_run_cost(info, n)
+    status = budget.month_status(current_user_id())
+    return {"companies": n, "estimated_usd": round(est, 4), "run_limit_usd": status["run_limit_usd"],
+            "month_usd": round(status["month_usd"], 4), "month_limit_usd": status["month_limit_usd"],
+            "over_run_limit": est > status["run_limit_usd"] > 0,
+            "over_month_limit": status["month_usd"] + est > status["month_limit_usd"] > 0,
+            "note": "Planungswert (Schätzung); der echte Verbrauch hängt von der Zahl der Stellen ab. Der Lauf stoppt automatisch beim Limit."}
+
+
+@app.post("/api/search/estimate")
+async def search_estimate(req: SearchRequest):
+    try: return _cost_preview(req)
+    except ValueError as exc: raise HTTPException(400, str(exc))
 
 
 @app.post("/api/search")
 async def search(req: SearchRequest):
-    global STOP_EVENT
-    if STATE["running"]:
-        raise HTTPException(409, "Suche läuft bereits")
     try:
-        model = llm.model_info(req.model)
+        llm.ensure_model_usable(req.model)
+        if req.complex_model:
+            llm.ensure_model_usable(req.complex_model)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    env = model.get("api_key_env")
-    if env and not os.environ.get(env):
-        raise HTTPException(400, f"Modell nicht verfügbar: {env} ist nicht gesetzt")
-    if req.complex_model:
-        try: complex_model = llm.model_info(req.complex_model)
-        except ValueError as exc: raise HTTPException(400, str(exc))
-        if complex_model.get("api_key_env") and not os.environ.get(complex_model["api_key_env"]):
-            raise HTTPException(400, f"Komplex-Seiten-Modell nicht verfügbar: {complex_model['api_key_env']} ist nicht gesetzt")
     if len(req.profile.strip()) < 1:
         raise HTTPException(400, "Profil darf nicht leer sein")
     if not 1 <= req.max_minutes <= 240:
         raise HTTPException(400, "Fahrzeit muss 1–240 Minuten betragen")
+    if tasks.has_active(current_user_id()):
+        raise HTTPException(409, "Du hast bereits eine laufende oder wartende Aufgabe. Bitte warten oder zuerst stoppen.")
+    preview = _cost_preview(req)
+    if budget.month_status(current_user_id())["month_remaining_usd"] <= 0:
+        raise HTTPException(402, f"Monatliches Kostenlimit von {preview['month_limit_usd']:.2f} $ erreicht.")
+    if (preview["over_run_limit"] or preview["over_month_limit"]) and not req.accept_cost:
+        raise HTTPException(409, {"code": "cost_warning", **preview})
     updates = {"profile": req.profile, "criteria": req.criteria}
     if req.home_location:
         updates.update({"home_location": req.home_location, "max_minutes": req.max_minutes})
     db.set_settings(updates)
-    STOP_EVENT = asyncio.Event()
-    task = asyncio.create_task(run_search(req))
-    task.add_done_callback(_consume_task_exception)
-    return {"started": True}
+    return _enqueue("search", req.model_dump(exclude={"accept_cost"}))
 
 
 @app.post("/api/stop")
 def stop():
-    if REASSESS_STATE["active"] and REASSESS_STOP is not None:
-        REASSESS_STOP.set()
-        return {"stopping": True, "reassessment": True}
-    if not STATE["running"]:
-        return {"stopping": False, "status": STATE["status"]}
-    if STOP_EVENT is not None:
-        STOP_EVENT.set()
-    return {"stopping": True}
+    status = tasks.request_stop(current_user_id())
+    if status is None:
+        return {"stopping": False, "status": "idle"}
+    return {"stopping": status == "running", "cancelled": status == "stopped"}
 
 
 @app.get("/api/progress")
 def progress():
-    return {**{k: STATE[k] for k in ("running", "status", "done", "total", "current", "log", "calls", "skipped", "input_tokens", "output_tokens", "estimated_usd", "model")},
-            "reassessment": {**REASSESS_STATE},
-            "cumulative": db.cumulative_totals(),
-            "jobs": [{**job, "is_new": (job["first_seen"] or 0) >= STATE["run_started"] > 0} for job in db.list_jobs()]}
+    uid = current_user_id()
+    view = tasks.progress_view(uid)
+    started = view.get("run_started") or 0
+    jobs_now = [{**job, "is_new": (job["first_seen"] or 0) >= started > 0} for job in db.list_jobs()]
+    return {**view, "cumulative": db.cumulative_totals(), "jobs": jobs_now}
 
 
 def _manual_job_safe_url(value):
@@ -1188,10 +1154,6 @@ def _manual_job_safe_url(value):
         raise HTTPException(400, "Bitte eine öffentliche HTTP(S)-URL ohne Zugangsdaten eingeben")
     return safe
 
-
-
-REASSESS_STATE = {"active": False, "done": 0, "total": 0, "current": "", "stopped": False, "errors": 0}
-REASSESS_STOP = None
 
 
 REASSESS_MIN_TEXT = 300
@@ -1270,7 +1232,7 @@ async def _reassess_one(jid, model_id, overwrite_manual=False):
         if not values["summary"] or not values["reason"]:
             raise ValueError("KI-Antwort muss nicht leere summary- und reason-Texte enthalten")
     except Exception as exc:
-        raise ValueError(f"KI-Antwort konnte nicht sicher übernommen werden: {exc}")
+        raise ValueError(f"KI-Antwort konnte nicht sicher übernommen werden: {safe_error(exc)}")
     info = llm.model_info(model_id)
     cost = (inp * info["input_usd_per_million"] + out * info["output_usd_per_million"]) / 1_000_000
     with STATE_LOCK:
@@ -1289,7 +1251,6 @@ async def _reassess_one(jid, model_id, overwrite_manual=False):
 
 
 async def _run_reassessment_batch(model_id, ids):
-    global REASSESS_STATE
     REASSESS_STATE.update(active=True, done=0, total=len(ids), current="", stopped=False, errors=0)
     with STATE_LOCK:
         STATE.update(running=True, status="running", done=0, total=len(ids), current="Wiederbewertung", log=[],
@@ -1307,13 +1268,13 @@ async def _run_reassessment_batch(model_id, ids):
                 log(f"✓ neu bewertet: {REASSESS_STATE['current']}")
             except Exception as exc:
                 REASSESS_STATE["errors"] += 1
-                log(f"✗ übersprungen/Fehler: {REASSESS_STATE['current']}: {exc}")
+                log(f"✗ übersprungen/Fehler: {REASSESS_STATE['current']}: {safe_error(exc)}")
             REASSESS_STATE["done"] += 1
             STATE["done"] = REASSESS_STATE["done"]
         STATE["status"] = "stopped" if REASSESS_STATE["stopped"] else "completed"
     except Exception as exc:
         STATE["status"] = "failed"
-        log(f"Fehler bei Wiederbewertung: {type(exc).__name__}: {exc}")
+        log(f"Fehler bei Wiederbewertung: {safe_error(exc)}")
     finally:
         REASSESS_STATE.update(active=False, current="")
         STATE.update(running=False, current="")
@@ -1322,12 +1283,10 @@ async def _run_reassessment_batch(model_id, ids):
 
 @app.get("/api/jobs/reassess/preview")
 def reassess_preview(model: str):
-    if STATE["running"] or REASSESS_STATE["active"]:
-        raise HTTPException(409, "Ein anderer Lauf ist aktiv; Wiederbewertung kann dann nicht gestartet werden.")
-    try: info = llm.model_info(model)
+    if tasks.has_active(current_user_id()):
+        raise HTTPException(409, "Du hast bereits eine laufende oder wartende Aufgabe. Bitte warten oder zuerst stoppen.")
+    try: info = llm.ensure_model_usable(model)
     except ValueError as exc: raise HTTPException(400, str(exc))
-    env = info.get("api_key_env")
-    if env and not os.environ.get(env): raise HTTPException(400, f"Modell nicht verfügbar: {env} ist nicht gesetzt")
     candidates = db.reassessment_candidates()
     with_text = [j for j in candidates if len(str(j.get("summary") or "").strip()) >= REASSESS_MIN_TEXT or bool(j.get("url"))]
     assessable = [j for j in candidates if not (j.get("is_manual") or j.get("manual_score_override") or j.get("manual_score_profile_override") or j.get("manual_score_criteria_override"))]
@@ -1340,70 +1299,55 @@ def reassess_preview(model: str):
 
 @app.post("/api/jobs/reassess/batch")
 async def reassess_batch(body: ReassessRequest):
-    global REASSESS_STOP
-    if STATE["running"] or REASSESS_STATE["active"]:
-        raise HTTPException(409, "Ein anderer Lauf ist bereits aktiv; bitte warten, bis er beendet ist.")
-    try: info = llm.model_info(body.model)
+    try: llm.ensure_model_usable(body.model)
     except ValueError as exc: raise HTTPException(400, str(exc))
-    env = info.get("api_key_env")
-    if env and not os.environ.get(env): raise HTTPException(400, f"Modell nicht verfügbar: {env} ist nicht gesetzt")
     candidates = db.reassessment_candidates()
     ids = [j["id"] for j in candidates if not (j.get("is_manual") or j.get("manual_score_override") or j.get("manual_score_profile_override") or j.get("manual_score_criteria_override"))]
     if not ids: raise HTTPException(400, "Keine ungeschützten fehlenden Profil-/Kriterien-Scores vorhanden.")
-    with STATE_LOCK:
-        if STATE["running"] or REASSESS_STATE["active"]:
-            raise HTTPException(409, "Ein anderer Lauf ist bereits aktiv; bitte warten, bis er beendet ist.")
-        REASSESS_STATE.update(active=True, done=0, total=len(ids), current="", stopped=False, errors=0)
-        STATE.update(running=True, status="running", done=0, total=len(ids), current="Wiederbewertung", log=[], run_started=time.time(), calls=0, skipped=0, input_tokens=0, output_tokens=0, estimated_usd=0.0, model=body.model)
-    REASSESS_STOP = asyncio.Event()
-    task = asyncio.create_task(_run_reassessment_batch(body.model, ids))
-    task.add_done_callback(_consume_task_exception)
-    return {"started": True, "total": len(ids)}
+    result = _enqueue("reassess", {"model": body.model, "ids": ids})
+    return {**result, "total": len(ids)}
 
 
 @app.post("/api/jobs/reassess/stop")
 def stop_reassessment():
-    if not REASSESS_STATE["active"] or REASSESS_STOP is None:
-        return {"stopping": False}
-    REASSESS_STOP.set()
-    return {"stopping": True}
+    return stop()
 
 
 @app.post("/api/jobs/manual/analyze")
 async def analyze_manual_job(body: ManualJobAnalyzeRequest):
     page_url = _manual_job_safe_url(body.url)
     try:
-        info = llm.model_info(body.model)
+        info = llm.ensure_model_usable(body.model)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    if info.get("api_key_env") and not os.environ.get(info["api_key_env"]):
-        raise HTTPException(400, f"Modell nicht verfügbar: {info['api_key_env']} ist nicht gesetzt")
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8), follow_redirects=False,
-                                     headers={"User-Agent": "Mozilla/5.0 (compatible; JobFinder/1.0)"}) as client:
+        async with netguard.make_client(timeout=httpx.Timeout(20, connect=8), follow_redirects=False) as client:
+            gate = polite.PoliteGate(client)
             current = page_url
             response = None
-            for _ in range(6):
-                _manual_job_safe_url(current)
-                response = await client.get(current)
-                if response.is_redirect:
-                    target = response.headers.get("location")
-                    if not target: raise HTTPException(400, "Die Seite leitete auf ein ungültiges Ziel weiter")
-                    current = urljoin(str(response.url), target)
+            for _ in range(netguard.MAX_REDIRECTS + 1):
+                response = await gate.get(current, app_config().max_response_bytes)
+                if 300 <= response.status < 400 and response.headers.get("location"):
+                    current = urljoin(response.url, response.headers["location"])
+                    netguard.check_url(current)
                     continue
                 break
-            if response is None or response.is_redirect:
+            if response is None or 300 <= response.status < 400:
                 raise HTTPException(400, "Zu viele Weiterleitungen")
-            response.raise_for_status()
-            content_type = response.headers.get("content-type", "")
-            if "html" not in content_type.lower() and "text/plain" not in content_type.lower():
+            if response.status >= 400:
+                raise HTTPException(400, f"Seite nicht ladbar: HTTP {response.status}")
+            if "html" not in response.content_type and "text/plain" not in response.content_type:
                 raise HTTPException(400, "Die URL liefert keine lesbare HTML- oder Textseite")
             page_html = response.text[:2_000_000]
-            final_url = str(response.url)
+            final_url = response.url
     except HTTPException:
         raise
+    except polite.RobotsDenied as exc:
+        raise HTTPException(400, str(exc))
+    except netguard.BlockedURL as exc:
+        raise HTTPException(400, "Bitte eine öffentliche HTTP(S)-URL eingeben")
     except (httpx.HTTPError, UnicodeError, ValueError) as exc:
-        raise HTTPException(400, f"Seite nicht ladbar: {type(exc).__name__}: {exc}")
+        raise HTTPException(400, f"Seite nicht ladbar: {safe_error(exc)}")
     page_text = _llm_text(page_html)
     if len(page_text) < 250:
         # Optional Playwright fallback for SPA listings. Every browser request is
@@ -1411,18 +1355,12 @@ async def analyze_manual_job(body: ManualJobAnalyzeRequest):
         try:
             from playwright.async_api import async_playwright
             async with async_playwright() as playwright:
-                browser = await playwright.chromium.launch()
+                browser, egress = await launch_browser(playwright)
                 try:
-                    context = await browser.new_context(locale="de-DE")
-                    async def guard_manual_request(route):
-                        try:
-                            _manual_job_safe_url(route.request.url)
-                        except HTTPException:
-                            await route.abort()
-                        else:
-                            await route.continue_()
-                    await context.route("**/*", guard_manual_request)
+                    context = await browser.new_context(locale="de-DE", user_agent=polite.user_agent() + " Chromium")
+                    await netguard.guard_context(context)
                     page = await context.new_page()
+                    await gate.prepare(page_url)
                     await page.goto(page_url, wait_until="domcontentloaded", timeout=30000)
                     try:
                         await page.wait_for_load_state("networkidle", timeout=5000)
@@ -1435,7 +1373,7 @@ async def analyze_manual_job(body: ManualJobAnalyzeRequest):
                     if len(rendered_text) > len(page_text):
                         page_html, page_text, final_url = rendered_html, rendered_text, rendered_url
                 finally:
-                    await browser.close()
+                    await close_browser(browser, egress)
         except ImportError:
             pass
         except HTTPException:
@@ -1476,7 +1414,7 @@ async def analyze_manual_job(body: ManualJobAnalyzeRequest):
     except Exception as exc:
         with STATE_LOCK:
             STATE["calls"] += int(getattr(exc, "calls", 0)); STATE["input_tokens"] += int(getattr(exc, "input_tokens", 0)); STATE["output_tokens"] += int(getattr(exc, "output_tokens", 0))
-        raise HTTPException(502, f"Stellenanalyse fehlgeschlagen: {exc}")
+        raise HTTPException(502, f"Stellenanalyse fehlgeschlagen: {safe_error(exc)}")
     cost = (input_tokens * info["input_usd_per_million"] + output_tokens * info["output_usd_per_million"]) / 1_000_000
     with STATE_LOCK:
         STATE["calls"] += calls; STATE["input_tokens"] += input_tokens; STATE["output_tokens"] += output_tokens
@@ -1580,6 +1518,15 @@ def status(jid: str, body: StatusRequest):
     return {"ok": True}
 
 
+def _xl(value):
+    """Neutralise l'injection de formule : un texte qui commencerait par = + - @ (ou tab/retour chariot) est écrit comme du texte."""
+    if isinstance(value, str):
+        value = ILLEGAL_CHARACTERS_RE.sub("", value)[:32000]
+        if value[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or value.lstrip()[:1] in ("=", "+", "@"):
+            return "'" + value
+    return value
+
+
 @app.get("/api/export/beworben.xlsx")
 def export_beworben():
     jobs = [j for j in db.list_jobs() if j.get("status") in ("beworben", "absage") and j.get("applied_at")]
@@ -1593,10 +1540,11 @@ def export_beworben():
         contact = next((job.get(k) for k in ("contact_name", "contact_person", "contact") if job.get(k)), None) or company.get("contact_name", "")
         try: tags = json.loads(job.get("tags_matched") or "[]") if isinstance(job.get("tags_matched"), str) else (job.get("tags_matched") or [])
         except (TypeError, json.JSONDecodeError): tags = []
-        ws.append([job.get("company", ""), job.get("title", ""), job.get("location", ""), contact,
+        ws.append([_xl(v) for v in (job.get("company", ""), job.get("title", ""), job.get("location", ""), contact,
                    time.strftime("%d.%m.%Y", time.localtime(job["applied_at"])),
                    time.strftime("%d.%m.%Y", time.localtime(job["rejected_at"])) if job.get("rejected_at") else "",
-                   job.get("status", ""), ", ".join(str(t) for t in tags), job.get("score", 0), job.get("note", ""), job.get("url", "")])
+                   job.get("status", ""), ", ".join(str(t) for t in tags), job.get("score", 0),
+                   job.get("score_profile", ""), job.get("score_criteria", ""), job.get("note", ""), job.get("url", ""))])
     ws.auto_filter.ref = ws.dimensions; ws.freeze_panes = "A2"
     for col in ws.columns:
         ws.column_dimensions[get_column_letter(col[0].column)].width = min(max(max(len(str(cell.value or "")) for cell in col) + 2, 12), 60)
@@ -1614,287 +1562,28 @@ async def test_crawl(url: str, browser: bool = True):
         text = await crawler.career_text(url)
     finally:
         await crawler.stop()
-    return JSONResponse({"chars": len(text or ""), "preview": (text or "")[:3000]})
+    return JSONResponse({"chars": len(text or ""), "preview": (text or "")[:3000], "error": crawler.last_career_error or crawler.last_fetch_error})
 
 
 @app.post("/api/jobs/reassess/{jid}")
 async def reassess_job(jid: str, body: ReassessRequest):
-    if STATE["running"] or REASSESS_STATE["active"]:
-        raise HTTPException(409, "Ein anderer Lauf ist aktiv; Wiederbewertung kann dann nicht gestartet werden.")
-    try: info = llm.model_info(body.model)
+    if tasks.has_active(current_user_id()):
+        raise HTTPException(409, "Du hast bereits eine laufende oder wartende Aufgabe. Bitte warten oder zuerst stoppen.")
+    try: info = llm.ensure_model_usable(body.model)
     except ValueError as exc: raise HTTPException(400, str(exc))
-    env = info.get("api_key_env")
-    if env and not os.environ.get(env): raise HTTPException(400, f"Modell nicht verfügbar: {env} ist nicht gesetzt")
     job = db.get_job(jid)
     if not job: raise HTTPException(404, "Stelle nicht gefunden")
     protected = bool(job.get("is_manual") or any(job.get(k) for k in ("manual_score_override", "manual_score_profile_override", "manual_score_criteria_override", "manual_summary_override", "manual_reason_override")))
     if protected and not body.overwrite_manual:
         # Analyze and refresh unprotected values only; explicit confirmation is required to replace protected data.
         pass
-    with STATE_LOCK:
-        if STATE["running"] or REASSESS_STATE["active"]:
-            raise HTTPException(409, "Ein anderer Lauf ist bereits aktiv; bitte warten, bis er beendet ist.")
-        STATE.update(running=True, status="running", done=0, total=1, current=job.get("title") or jid, run_started=time.time(), calls=0, skipped=0, input_tokens=0, output_tokens=0, estimated_usd=0.0, model=body.model)
     try:
-        result = await _reassess_one(jid, body.model, body.overwrite_manual)
-        STATE.update(done=1, status="completed")
-        return result
+        return await _reassess_one(jid, body.model, body.overwrite_manual)
     except ValueError as exc:
-        STATE["status"] = "failed"
-        raise HTTPException(422, str(exc))
-    except HTTPException:
-        STATE["status"] = "failed"
-        raise
-    except Exception as exc:
-        STATE["status"] = "failed"
-        raise HTTPException(502, f"Wiederbewertung fehlgeschlagen: {exc}")
-    finally:
-        STATE.update(running=False, current="")
-
-
-@app.post("/api/jobs/manual/analyze")
-async def analyze_manual_job(body: ManualJobAnalyzeRequest):
-    page_url = _manual_job_safe_url(body.url)
-    try:
-        info = llm.model_info(body.model)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    if info.get("api_key_env") and not os.environ.get(info["api_key_env"]):
-        raise HTTPException(400, f"Modell nicht verfügbar: {info['api_key_env']} ist nicht gesetzt")
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8), follow_redirects=False,
-                                     headers={"User-Agent": "Mozilla/5.0 (compatible; JobFinder/1.0)"}) as client:
-            current = page_url
-            response = None
-            for _ in range(6):
-                _manual_job_safe_url(current)
-                response = await client.get(current)
-                if response.is_redirect:
-                    target = response.headers.get("location")
-                    if not target: raise HTTPException(400, "Die Seite leitete auf ein ungültiges Ziel weiter")
-                    current = urljoin(str(response.url), target)
-                    continue
-                break
-            if response is None or response.is_redirect:
-                raise HTTPException(400, "Zu viele Weiterleitungen")
-            response.raise_for_status()
-            content_type = response.headers.get("content-type", "")
-            if "html" not in content_type.lower() and "text/plain" not in content_type.lower():
-                raise HTTPException(400, "Die URL liefert keine lesbare HTML- oder Textseite")
-            page_html = response.text[:2_000_000]
-            final_url = str(response.url)
+        raise HTTPException(422, redact(str(exc)))
     except HTTPException:
         raise
-    except (httpx.HTTPError, UnicodeError, ValueError) as exc:
-        raise HTTPException(400, f"Seite nicht ladbar: {type(exc).__name__}: {exc}")
-    page_text = _llm_text(page_html)
-    if len(page_text) < 250:
-        # Optional Playwright fallback for SPA listings. Every browser request is
-        # checked before navigation to avoid turning this into a private-network proxy.
-        try:
-            from playwright.async_api import async_playwright
-            async with async_playwright() as playwright:
-                browser = await playwright.chromium.launch()
-                try:
-                    context = await browser.new_context(locale="de-DE")
-                    async def guard_manual_request(route):
-                        try:
-                            _manual_job_safe_url(route.request.url)
-                        except HTTPException:
-                            await route.abort()
-                        else:
-                            await route.continue_()
-                    await context.route("**/*", guard_manual_request)
-                    page = await context.new_page()
-                    await page.goto(page_url, wait_until="domcontentloaded", timeout=30000)
-                    try:
-                        await page.wait_for_load_state("networkidle", timeout=5000)
-                    except Exception:
-                        pass
-                    rendered_html = await page.content()
-                    rendered_url = page.url
-                    _manual_job_safe_url(rendered_url)
-                    rendered_text = _llm_text(rendered_html)
-                    if len(rendered_text) > len(page_text):
-                        page_html, page_text, final_url = rendered_html, rendered_text, rendered_url
-                finally:
-                    await browser.close()
-        except ImportError:
-            pass
-        except HTTPException:
-            raise
-        except Exception:
-            # Keep the actionable ordinary-page result/error if optional browser rendering fails.
-            pass
-    if len(page_text) < 60:
-        raise HTTPException(400, "Auf der Seite wurde nicht genügend lesbarer Text gefunden. JavaScript-Seiten bitte manuell erfassen.")
-    settings = {key: db.get_setting(key, "") for key in ("profile", "criteria")}
-    if not str(settings["profile"] or "").strip():
-        raise HTTPException(400, "Bitte zuerst ein Profil in den Sucheinstellungen hinterlegen")
-    title_node = BeautifulSoup(page_html, "html.parser").title
-    name = body.company.strip() or (title_node.get_text(" ", strip=True) if title_node else "Unbekannt")
-    prompt = ("Extrahiere aus dieser konkreten Stellenanzeige genau ein Stellenobjekt als JSON, Schema: "
-              '{"title":"", "company":"", "location":"", "summary":"", "reason":"", "score":0, '
-              '"score_profile":0, "score_criteria":0, "tags_matched":[]}. Keine Fakten erfinden; '
-              "Scores jeweils 0–100. Nutze alle drei Scores getrennt. Profil: " + str(settings["profile"])[:8000] +
-              "\nKriterien: " + str(settings["criteria"])[:4000] + "\nBekannte Firma: " + name +
-              "\nURL: " + final_url + "\nStellentext: " + page_text[:24000])
-    system = ("Du bist ein Karriereberater. Analysiere nur diese eine Stellenanzeige. Berücksichtige Profil und Kriterien "
-              "getrennt für drei Scores. Antworte ausschließlich als gültiges JSON-Objekt mit den verlangten Feldern.")
-    try:
-        result, input_tokens, output_tokens, calls = await llm.complete(body.model, prompt, 1800, system_prompt=system)
-        item = result.get("job", result)
-        if isinstance(item, list): item = item[0] if item else {}
-        if not isinstance(item, dict): raise ValueError("Keine Stellenfelder in der Modellantwort")
-        title = str(item.get("title") or "").strip()
-        if not title: raise ValueError("Das Modell lieferte keinen Stellentitel")
-        def valid_score(key):
-            value = item.get(key)
-            if value is None: return None
-            number = _parse_score(value)
-            if not 0 <= number <= 100: raise ValueError(f"{key} außerhalb 0–100")
-            return number
-        scores = {key: valid_score(key) for key in ("score", "score_profile", "score_criteria")}
-        if any(value is None for value in scores.values()): raise ValueError("Das Modell lieferte nicht alle drei Scores")
     except Exception as exc:
-        with STATE_LOCK:
-            STATE["calls"] += int(getattr(exc, "calls", 0)); STATE["input_tokens"] += int(getattr(exc, "input_tokens", 0)); STATE["output_tokens"] += int(getattr(exc, "output_tokens", 0))
-        raise HTTPException(502, f"Stellenanalyse fehlgeschlagen: {exc}")
-    cost = (input_tokens * info["input_usd_per_million"] + output_tokens * info["output_usd_per_million"]) / 1_000_000
-    with STATE_LOCK:
-        STATE["calls"] += calls; STATE["input_tokens"] += input_tokens; STATE["output_tokens"] += output_tokens
-        STATE["estimated_usd"] += cost
-    db.save_run_totals(time.time(), body.model, calls, 0, input_tokens, output_tokens, cost)
-    return {"company": str(item.get("company") or name), "company_url": final_url,
-            "title": title, "url": final_url, "location": str(item.get("location") or "")[:300],
-            "summary": str(item.get("summary") or "")[:12000], "reason": str(item.get("reason") or "")[:12000],
-            "score": scores["score"], "score_profile": scores["score_profile"], "score_criteria": scores["score_criteria"],
-            "tags_matched": item.get("tags_matched") if isinstance(item.get("tags_matched"), list) else [],
-            "model_used": body.model, "contact_name": "", "note": ""}
+        raise HTTPException(502, f"Wiederbewertung fehlgeschlagen: {safe_error(exc)}")
 
 
-@app.post("/api/jobs/manual")
-def create_manual_job(body: ManualJobRequest):
-    company = body.company.strip()
-    company_url = body.company_url.strip()
-    if company_url:
-        found = next((c for c in db.list_companies() if c["url"].casefold() == company_url.casefold()), None)
-        if found:
-            company = found["name"]
-        elif not _safe_company_url(company_url):
-            raise HTTPException(400, "Ungültige oder unsichere Firmen-URL")
-    safe_job_url = _manual_job_safe_url(body.url) if body.url else ""
-    if safe_job_url and any(str(j.get("url") or "").casefold() == safe_job_url.casefold() for j in db.list_jobs()):
-        raise HTTPException(409, "Diese URL ist bereits als Stelle gespeichert")
-    job = body.model_dump() if hasattr(body, "model_dump") else body.dict()
-    job.update(company=company, company_url=company_url or (urljoin(safe_job_url, "/") if safe_job_url else ""), url=safe_job_url)
-    try:
-        jid = db.add_manual_job(job)
-    except ValueError as exc:
-        raise HTTPException(409, str(exc))
-    return {"ok": True, "id": jid}
-
-
-@app.get("/api/jobs")
-def jobs(status: str | None = None, statuses: str | None = None,
-        company_q: str | None = None, q: str | None = None, min_score: int | None = None, max_score: int | None = None,
-        min_score_profile: int | None = None, max_score_profile: int | None = None,
-        min_score_criteria: int | None = None, max_score_criteria: int | None = None):
-    raw = statuses if statuses is not None else status
-    selected = [s.strip().lower() for s in raw.split(",") if s.strip()] if raw else None
-    allowed = {"offen", "gemerkt", "beworben", "uninteressant", "absage", "nicht bewertbar"}
-    if selected and any(s not in allowed for s in selected):
-        raise HTTPException(400, "Ungültiger Statusfilter")
-    for label, low, high in (("score", min_score, max_score), ("score_profile", min_score_profile, max_score_profile), ("score_criteria", min_score_criteria, max_score_criteria)):
-        if low is not None and not 0 <= low <= 100: raise HTTPException(400, f"{label}-Minimum muss 0–100 sein")
-        if high is not None and not 0 <= high <= 100: raise HTTPException(400, f"{label}-Maximum muss 0–100 sein")
-        if low is not None and high is not None and low > high: raise HTTPException(400, f"{label}-Minimum größer als Maximum")
-    items=db.list_jobs(list(dict.fromkeys(selected)) if selected else None)
-    query = company_q if company_q is not None else q
-    if query:
-        normalized_query=normalize_search(query)
-        items=[j for j in items if normalized_query in normalize_search(j.get("company") or "") or normalized_query in normalize_search(j.get("title") or "")]
-    for field, low, high in (("score", min_score, max_score), ("score_profile", min_score_profile, max_score_profile), ("score_criteria", min_score_criteria, max_score_criteria)):
-        if low is not None or high is not None:
-            items=[j for j in items if (j.get(field) is None and low == 0 and high == 100) or (j.get(field) is not None and (low is None or j[field] >= low) and (high is None or j[field] <= high))]
-    return items
-
-
-def normalize_search(value):
-    import unicodedata
-    return "".join(ch for ch in unicodedata.normalize("NFD", str(value or "")) if not unicodedata.combining(ch)).casefold().strip()
-
-
-@app.patch("/api/jobs/{jid}")
-@app.put("/api/jobs/{jid}")
-def edit_job(jid: str, body: JobEditRequest):
-    vals=body.model_dump(exclude_unset=True) if hasattr(body, "model_dump") else body.dict(exclude_unset=True)
-    if "title" in vals:
-        title = vals["title"].strip() if isinstance(vals["title"], str) else ""
-        if not title:
-            raise HTTPException(422, "Stellentitel darf nicht leer sein")
-        if len(title) > 300:
-            raise HTTPException(422, "Stellentitel darf höchstens 300 Zeichen haben")
-        vals["title"] = title
-    for date_key, db_key in (("applied_date", "applied_at"), ("rejected_date", "rejected_at")):
-        if date_key in vals:
-            raw=vals.pop(date_key)
-            if raw in (None, ""):
-                vals[db_key]=None
-            else:
-                try:
-                    from datetime import date, datetime, time as datetime_time
-                    vals[db_key]=datetime.combine(date.fromisoformat(raw), datetime_time.min).timestamp()
-                except (ValueError, TypeError): raise HTTPException(422, f"{date_key}: Datum muss ein gültiges Datum im Format YYYY-MM-DD sein")
-    if "score" in vals: vals["manual_score_override"]=vals["score"] is not None
-    if not vals: raise HTTPException(400, "Keine Änderungen angegeben")
-    try: updated=db.update_job(jid, vals)
-    except ValueError as exc: raise HTTPException(422, str(exc))
-    if not updated: raise HTTPException(404, "Stelle nicht gefunden")
-    return {"ok": True}
-
-
-@app.post("/api/jobs/{jid}/status")
-def status(jid: str, body: StatusRequest):
-    if body.status not in ("offen", "gemerkt", "beworben", "uninteressant", "absage", "nicht bewertbar"):
-        raise HTTPException(400, "Ungültiger Status")
-    if not db.set_status(jid, body.status):
-        raise HTTPException(404, "Stelle nicht gefunden")
-    return {"ok": True}
-
-
-@app.get("/api/export/beworben.xlsx")
-def export_beworben():
-    jobs = [j for j in db.list_jobs() if j.get("status") in ("beworben", "absage") and j.get("applied_at")]
-    companies = {c["url"]: c for c in db.list_companies()}
-    wb = Workbook(); ws = wb.active; ws.title = "Bewerbungen"
-    headers = ["Firma", "Stellentitel", "Ort", "Ansprechpartner", "Beworben am", "Absage am", "Status", "Tags aktuell", "Score %", "Profil-Score %", "Kriterien-Score %", "Notiz", "Link"]
-    ws.append(headers)
-    for cell in ws[1]: cell.font = Font(bold=True)
-    for job in jobs:
-        company = companies.get(job.get("company_url"), {})
-        contact = next((job.get(k) for k in ("contact_name", "contact_person", "contact") if job.get(k)), None) or company.get("contact_name", "")
-        try: tags = json.loads(job.get("tags_matched") or "[]") if isinstance(job.get("tags_matched"), str) else (job.get("tags_matched") or [])
-        except (TypeError, json.JSONDecodeError): tags = []
-        ws.append([job.get("company", ""), job.get("title", ""), job.get("location", ""), contact,
-                   time.strftime("%d.%m.%Y", time.localtime(job["applied_at"])),
-                   time.strftime("%d.%m.%Y", time.localtime(job["rejected_at"])) if job.get("rejected_at") else "",
-                   job.get("status", ""), ", ".join(str(t) for t in tags), job.get("score", 0), job.get("note", ""), job.get("url", "")])
-    ws.auto_filter.ref = ws.dimensions; ws.freeze_panes = "A2"
-    for col in ws.columns:
-        ws.column_dimensions[get_column_letter(col[0].column)].width = min(max(max(len(str(cell.value or "")) for cell in col) + 2, 12), 60)
-    output = BytesIO(); wb.save(output); output.seek(0)
-    return StreamingResponse(output, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename=beworbene_stellen.xlsx"})
-
-
-
-@app.get("/api/test-crawl")
-async def test_crawl(url: str, browser: bool = True):
-    crawler = Crawler(use_browser=browser)
-    await crawler.start()
-    try:
-        text = await crawler.career_text(url)
-    finally:
-        await crawler.stop()
-    return JSONResponse({"chars": len(text or ""), "preview": (text or "")[:3000]})

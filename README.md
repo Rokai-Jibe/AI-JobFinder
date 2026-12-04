@@ -1,104 +1,248 @@
 # JobFinder
 
-Lokale FastAPI-Anwendung zur Suche auf Karriereseiten und zum Einordnen passender Stellenangebote. Firmen-, Profil- und Bewerbungsdaten werden standardmäßig lokal in SQLite gespeichert. **Beispiel-/Konfigurationsdatei `models.json` enthält Modell-IDs und Preisrichtwerte, keine API-Geheimnisse.** `companies.json` ist eine leere Beispieldatei; persönliche lokale Daten und die Datenbank gehören nicht ins öffentliche Repository.
+**Self-hosted, multi-user AI job search assistant.** JobFinder discovers companies near you, reads their career pages, and scores every open position against *your* profile and criteria, so you read the 20 jobs that matter instead of browsing 2,000.
 
-## Features
-- Stellen-Crawling für Karriereseiten, einschließlich optionalem Playwright-Browser für JS-Portale
-- Match-Bewertung per wählbarem externem oder lokalem KI-Modell
-- Filter, manuelle Pflege, Favoriten, Statusverwaltung und Excel-Export
-- Firmenentdeckung über OpenStreetMap; Google Maps optional
-- Firmengrößen (Beta): kostenlos/ohne KI via JSON-LD, explizite Regex-Treffer und Wikidata; optionale KI-Fallbacks
-- Manuelle Firmengrößen bleiben geschützt; vorhandene Werte werden nur mit aktivierter Checkbox neu geschätzt
+[Deutsche Version → README.de.md](README.de.md)
 
-## Voraussetzungen
-Python 3.10 oder neuer (empfohlen: 3.11+), Internetverbindung und macOS/Linux/Windows. Playwright Chromium wird automatisch eingerichtet, sofern die Browser-Unterstützung benötigt wird. KI- und Google-Maps-Schlüssel sind optional.
+![Version](https://img.shields.io/badge/version-2026.12.beta-blueviolet) ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue) ![Self-hosted](https://img.shields.io/badge/self--hosted-Docker-informational)
 
-## Quick Start
-Repository-ZIP herunterladen/entpacken oder klonen, danach im Projektordner starten:
-- **macOS:** `./start.command` (alternativ `bash start.sh`)
-- **Windows:** `start.bat`
-- **Manuell:** `python3 -m venv venv` (Windows: `py -3 -m venv venv`), aktivieren, `python -m pip install -r requirements.txt`, `python -m playwright install chromium`, `python -m uvicorn backend:app --host 127.0.0.1 --port 8000`; dann http://127.0.0.1:8000 öffnen.
+![JobFinder dashboard](docs/screenshots/dashboard.png)
 
-Beim ersten Start wird `.env` aus `.env.example` erstellt. Werte dort nur bei Bedarf eintragen. `jobfinder.db` wird lokal angelegt und nie durch Setup-Skripte gelöscht. Profile erst auf dem eigenen Gerät eingeben.
-
-## Konfiguration
-`.env` akzeptiert `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `DASHSCOPE_API_KEY`, optional `GOOGLE_MAPS_API_KEY`, `NOMINATIM_USER_AGENT`, `NOMINATIM_EMAIL`. Crawling-Limits: `JOBFINDER_MAX_PAGES`, `JOBFINDER_MAX_OFFERS`, `JOBFINDER_PAGE_TIMEOUT`. Nur Schlüssel der tatsächlich genutzten Dienste anlegen. `models.json` enthält öffentliche Modellkennungen und editierbare, unverbindliche Kosten-Richtwerte; vor Einsatz Anbieterpreise prüfen.
-
-## Kosten
-KI- und Kartendienst-Aufrufe können Gebühren verursachen. Ohne KI-Modus der Firmengrößenermittlung entstehen keine Modellkosten; Firmenwebsite/Wikidata-Anfragen nutzen weiterhin Internet. Lokale KI-Modelle vermeiden Anbieter-Tokengebühren, brauchen jedoch lokale Installation/Rechenleistung. Limits beim Anbieter setzen und erst kleine Läufe testen.
-
-## Datenschutz
-Die Anwendung bindet lokal an `127.0.0.1`. Datenbank, `.env`, Exporte und Backups sind per `.gitignore` ausgeschlossen. Bei KI-Funktionen werden Profil, Kriterien und/oder Webseiteninhalte an den gewählten Anbieter gesendet; für Google Maps und Geocoding gelten die jeweiligen Anbieter. Vor öffentlichem Push prüfen, dass keine persönlichen Profile, Kontaktdaten, Logs oder Datenbanken enthalten sind.
-
-## Crawling und rechtlicher Hinweis
-Nur Websites abrufen, deren Nutzung und Automatisierung nach geltendem Recht, Website-Regeln, Nutzungsbedingungen und `robots.txt` zulässig ist. Anfragen sparsam halten, Zugriffsbeschränkungen und Sperren respektieren; keine Umgehung von Login, Paywall, CAPTCHA oder technischen Schutzmaßnahmen. Keine Kununu-/LinkedIn-Seiten automatisiert abrufen; Suchlinks dienen nur der manuellen Recherche. Nutzer sind für rechtmäßige Nutzung, Datenschutz und Rechte Dritter verantwortlich. Dies ist keine Rechtsberatung.
-
-## Lizenz
-MIT; Copyright-Namens- und Jahresplatzhalter in `LICENSE` vor Veröffentlichung ersetzen.
-
-## Bewertungsstatus „Nicht bewertbar“
-
-KI-Scores werden auch aus numerischen Texten (z. B. `45%`) gelesen; gültige Werte werden auf 0–100 begrenzt, und **Score 0 ist ein regulärer Score**. Fehlende oder `null`-Scores bzw. widersprüchliche Stellen-IDs werden nach einem Einzel-Retry als `nicht bewertbar` mit leerem Datenbank-Score (`NULL`) und einer konkreten Diagnose gespeichert. Die Stelle bleibt in der Oberfläche sichtbar und wird nicht bei jedem Crawl erneut an die KI gesendet; nach Korrektur der Ursache kann der Status/Datensatz manuell geprüft werden.
-
-## Fehlerbehebung
-
-| Meldung / Symptom | Lösung |
-|---|---|
-| `uvicorn` oder Paket nicht gefunden | Erst `venv` aktivieren, dann `pip install -r requirements.txt` erneut ausführen. |
-| `Address already in use` / Port 8000 belegt | Alte Serverinstanz mit `Ctrl+C` beenden oder `uvicorn backend:app --reload --port 8001` und `http://127.0.0.1:8001` verwenden. |
-| Modell-API meldet 404 | Modell-ID oder Anbieter-Endpunkt kann veraltet/nicht für dein Konto freigeschaltet sein. `models.json` prüfen, einen anderen verfügbaren Eintrag wählen und Anbieter-Dokumentation kontrollieren. |
-| Overpass meldet 502/503 | Öffentlicher Kartendienst zeitweise überlastet. Später erneut versuchen, kleinere Fahrzeit verwenden oder warten. |
-| Nominatim meldet 403 | Anfragen nicht wiederholt spammen; `NOMINATIM_USER_AGENT` mit aussagekräftiger App-Kennung und `NOMINATIM_EMAIL` in `.env` setzen, Nutzungsregeln beachten und später erneut versuchen. |
-| Schlüssel wird als fehlend angezeigt | `.env` liegt neben `backend.py`, Variablenname stimmt exakt, kein zusätzliches Leerzeichen; Server nach Änderung neu starten. |
-| Browser-/Playwright-Fehler | `playwright install chromium` bei aktiviertem `venv` erneut ausführen oder Browser-Modus deaktivieren. |
-
-## Lizenz
-
-Dieses Projekt steht unter der **PolyForm Noncommercial License 1.0.0**; der vollständige Wortlaut steht in [`LICENSE`](LICENSE). Einfach gesagt: private/persönliche und andere nicht-kommerzielle Nutzung ist im Lizenzrahmen gestattet. Nutzung durch ein Unternehmen im kommerziellen Rahmen ist ohne vorherige schriftliche Vereinbarung mit dem Urheber untersagt; Kontakt: **<Kontakt à compléter>**. Andere kommerzielle Nutzung benötigt ebenfalls eine schriftliche Vereinbarung. Die Lizenz selbst enthält ausdrücklich geregelte Ausnahmen, darunter bestimmte gemeinnützige, Bildungs-, Forschungs- und öffentliche Einrichtungen. Bitte kläre insbesondere jede Unternehmensnutzung im konkreten Fall schriftlich.
-
-Das ist **keine Open-Source-Lizenz im Sinne der OSI**: eine kommerzielle Nutzung wird beschränkt. Sie ist daher nicht mit MIT oder GPL gleichzusetzen. PolyForm NC passt besser zu einem Quellcode-Projekt, das nicht-kommerzielle Nutzung erlauben und kommerzielle Nutzung gesondert genehmigen möchte. CC BY-NC 4.0 ist für Software-Code weniger passend, weil es eine Creative-Commons-Lizenz für kreative Werke ist und keine speziell auf Software ausgelegte Lizenz. Dies ist eine kurze Orientierung und keine Rechtsberatung.
+> **Status: beta.** It works and is used daily by its author, but expect rough edges (see [Known limitations](#known-limitations)). Back up your data, and check your AI provider's pricing before large runs.
 
 ---
 
-### Résumé en français
+## What it does
 
-JobFinder est une application FastAPI locale de recherche et de classement d’offres. Installation : Python 3.11+, environnement virtuel `venv`, `pip install -r requirements.txt`, `playwright install chromium`, copier `.env.example` vers `.env`, ajouter si besoin les clés API, puis lancer `uvicorn backend:app --reload` et ouvrir http://127.0.0.1:8000. Les profils et résultats sont conservés dans `jobfinder.db`, ignorée par Git. Les modèles IA et Google Maps sont facultatifs. Licence PolyForm Noncommercial 1.0.0 : usage non commercial seulement ; ce projet n’est pas open source au sens OSI.
+- **Finds companies** around a place you choose (OpenStreetMap; Google Maps optional) and groups them by industry.
+- **Reads career pages**, including pages that need JavaScript (headless Chromium), paginated listings and common job portals. It is a *polite* crawler: obeys `robots.txt`, waits between requests, caches public pages, and identifies itself.
+- **Scores jobs with AI** using *your own* API key (Anthropic Claude, Google Gemini, OpenAI, DeepSeek, OpenRouter, Qwen/DashScope). Each job gets an overall, a profile and a criteria score with a short reasoning. Jobs that were already scored are not scored again.
+- **Keeps you in control of cost**: a cost estimate before a run, a per-run limit, a monthly limit per user, and a live cost counter.
+- **Tracks your applications**: statuses (open, saved, applied, rejected, hidden), notes, dates, manual edits that the AI never overwrites, Excel export.
+- **Runs in the background**: start a search from your phone, close the screen, come back later. A progress bar stays at the top of the page.
+- **Multi-user**: every account only ever sees its own data (enforced by PostgreSQL row-level security, not just by application code). The administrator manages accounts, limits and AI models but **cannot see anyone's profile, companies, jobs or API keys**.
+- **Private by design**: self-hosted, API keys stored encrypted, no analytics, no third-party scripts.
+- **Mobile friendly** and installable like an app. German and English interface.
 
-### Karriereseiten mit JavaScript / Spezial-Crawl
+## Screenshots
 
-Für Seiten, deren Stellen erst im Browser erscheinen: im Bereich **Firmen** Browser-Modus aktivieren. Playwright ist optional; Installation (im aktiven virtuellen Environment): `pip install playwright` und danach `playwright install chromium`. Ohne Playwright bleibt der HTTPX-Fallback aktiv, erkennt aber Inhalte einer clientseitig gerenderten SPA möglicherweise nicht. Der Crawler versucht im Browser, Cookie-Hinweise und „Mehr laden“/Pagination zu bedienen und interne JSON-API-Antworten auszuwerten. Bei manueller Karriere-URL und fehlgeschlagenem Crawl wird die Firma automatisch mit **Komplexe Karriereseite** markiert; das ist getrennt von **Keine Karriereseite**. Der Chip lässt sich separat aktivieren/deaktivieren. Im Suchbereich kann dafür ein eigenes **Modell für komplexe Seiten** ausgewählt werden (leer = Laufmodell); Tag manuell setzen/entfernen unter **Bearbeiten**.
+| Search running (progress, cost, log) | Preferences (collapsible) |
+|---|---|
+| ![Search running](docs/screenshots/search-running.png) | ![Preferences](docs/screenshots/preferences.png) |
 
-### Pagination großer Jobportale
+| On your phone | Dark mode |
+|---|---|
+| <img src="docs/screenshots/mobile.png" width="300" alt="Mobile view"> | ![Dark mode](docs/screenshots/dashboard-dark.png) |
 
-Der Crawl liest zuerst nur Stellenkarten (Titel, Link, soweit erkennbar Ort) von der eingegebenen Karriere-/Listing-URL. Er folgt dort **nicht** den einzelnen Angebotslinks. Erkannte „Weiter/Next“-/Seitennummern-Links sowie übliche `startrow`, `offset` und `page`-Parameter werden seitenweise abgearbeitet; im Browser-Modus werden außerdem dynamische „Mehr laden“-/Weiter-Aktionen und empfangene JSON-Antworten einbezogen. Links werden dedupliziert. Standardgrenzen sind 60 Seiten, 1.500 Angebote je Firma und 45 Sekunden pro Seite. Per Umgebungsvariablen (vor dem Serverstart) änderbar: `JOBFINDER_MAX_PAGES`, `JOBFINDER_MAX_OFFERS`, `JOBFINDER_PAGE_TIMEOUT` (Sekunden); Werte werden auf sichere Obergrenzen begrenzt. Ein Fehler/Timeout einer späteren Seite erzeugt einen sichtbaren Teilcrawl und verwirft nicht die bereits gelesenen Seiten.
+| Account: API keys, export, import | Administration |
+|---|---|
+| ![Account page](docs/screenshots/account.png) | ![Admin page](docs/screenshots/admin.png) |
 
-Neue Stellen werden in Gruppen bewertet; vollständig bewertete Job-IDs (Firma + normalisierter Titel) werden bei Folgeläufen nicht erneut an die KI gesendet. Fehlende Scores oder fehlende/als „noch prüfen“ markierte Begründungen lösen eine erneute Bewertung aus. Der UI-Schalter **Alle Stellen speichern** ist standardmäßig aktiviert: Auch niedrige Scores werden gespeichert und lassen sich über den Scorefilter ausblenden. Ist er aus, speichert die Anwendung nur Scores ab dem eingestellten Mindestwert. Bei direkten manuell eingegebenen Listing-URLs wird die Detailseite einer einzelnen Stelle nicht geöffnet; daher kann ein Timeout dort den Crawl anderer Anzeigen derselben Liste nicht blockieren. Crawl-Logs pro Firma nennen Angebote, Seiten, neue und bewertete Stellen sowie Teilcrawl-Fehler.
+*All screenshots use fictional demo data.*
 
+## How it works
 
-### Was sich am Crawl geändert hat
+```
+ phone / laptop ──(Tailscale, encrypted)──▶ HTTPS ──▶ [ web ] ──▶ [ PostgreSQL ]   (internal network, no Internet)
+                                                          │              ▲
+                                                          ▼              │
+                                                   [ worker ] ───────────┘   searches, crawling, headless Chromium
+                                                                              (all requests filtered, private networks blocked)
+                                                   [ backup ] ──▶ ./backups    (daily database dump)
+```
 
-Vor dieser Version wurde keine vollständige Angebots-Paginierung durchgeführt: `career_text` nahm höchstens vier entdeckte Karriereseiten, ergänzte die Startseite, verarbeitete je Seite bis 18.000 Zeichen und sammelte höchstens 160 Ankerlinks. Danach folgten höchstens sechs Links zu Detail-/Karriereseiten. Der Gesamttext war auf 30.000 Zeichen begrenzt. Der LLM erhielt diesen Text und bestimmte selbst, welche Anzeigen zurückgegeben werden; gespeichert wurden nur die vom Modell gelieferten Jobs mit Score mindestens `min_score`. Eine unveränderte Seite wurde anhand eines Firmen-Text-Hashes übersprungen, nicht anhand einzelner Stellen-IDs. HTTP hatte 38 Sekunden je Versuch mit bis zu vier Versuchen; zusätzlich galten 82 Sekunden pro Firma, 90 Sekunden für die KI-Analyse und 90 Sekunden harte Worker-Grenze. Diese Grenzen und die Detailseiten-Verfolgung konnten Seiten abschneiden oder eine Firma abbrechen lassen.
+Everything runs in Docker on one machine of yours. You reach it from your other devices through a private VPN (recommended: Tailscale, see below). Nothing is exposed to the Internet.
 
-Bei eingegebener Listen-URL arbeitet die neue Suche listing-first und öffnet keine Anzeige-Einzelseiten. Der alte Fallback über die Firmen-Startseite (wenn keine Stellenkarten auslesbar sind) bleibt für allgemeine Firmenhomepages bestehen; dieser kann weiter einzelne Links betrachten. Die Jobtabelle bleibt kompatibel: Es wurde keine destruktive DB-Änderung vorgenommen, und Identität/Existenz werden über die bestehende Job-ID (Domain plus normalisierter Titel) geprüft.
+## Requirements
 
+- A computer that you can leave running: **macOS** (tested), **Linux** (expected to work, not tested). Windows via WSL2 is untested. A Raspberry Pi 4/5 (64-bit) *may* work but is **not verified**.
+- **Docker** (Docker Desktop on Mac/Windows, Docker Engine + Compose on Linux).
+- At least **4 GB RAM** and about **3 GB** free disk space (the image is ~1.5 GB).
+- An **API key** from at least one AI provider. A search is billed by *your* provider. In the author's experience a full search with a small model costs a few cents, but this depends on the model and the number of companies: JobFinder shows an estimate and enforces your limits.
+- *Optional but recommended:* [Tailscale](https://tailscale.com) to use JobFinder from your phone.
 
-### Was sich am Crawl geändert hat
+## Quick start (step by step)
 
-Vor dieser Version wurde keine vollständige Angebots-Paginierung durchgeführt: `career_text` nahm höchstens vier entdeckte Karriereseiten, ergänzte die Startseite, verarbeitete je Seite bis 18.000 Zeichen und sammelte höchstens 160 Ankerlinks. Danach folgten höchstens sechs Links zu Detail-/Karriereseiten. Der Gesamttext war auf 30.000 Zeichen begrenzt. Der LLM erhielt diesen Text und bestimmte selbst, welche Anzeigen zurückgegeben werden; gespeichert wurden nur die vom Modell gelieferten Jobs mit Score mindestens `min_score`. Eine unveränderte Seite wurde anhand eines Firmen-Text-Hashes übersprungen, nicht anhand einzelner Stellen-IDs. HTTP hatte 38 Sekunden je Versuch mit bis zu vier Versuchen; zusätzlich galten 82 Sekunden pro Firma, 90 Sekunden für die KI-Analyse und 90 Sekunden harte Worker-Grenze. Diese Grenzen und die Detailseiten-Verfolgung konnten Seiten abschneiden oder eine Firma abbrechen lassen.
+1. **Install Docker** and start it. Wait until Docker reports it is running.
+   - macOS / Windows: <https://www.docker.com/products/docker-desktop/>
+   - Linux: <https://docs.docker.com/engine/install/> (with the Compose plugin)
+2. **Get JobFinder** and open a terminal in its folder:
+   ```bash
+   git clone https://github.com/Rokai-Jibe/AI-JobFinder.git
+   cd AI-JobFinder
+   ```
+   (or download the ZIP from GitHub, unpack it, and `cd` into the folder).
+3. **Create the configuration** (random secrets are generated for you):
+   ```bash
+   ./jf init
+   ```
+   **Copy the `APP_ENCRYPTION_KEY=…` line it prints into your password manager.** Without it, a restored backup cannot read the stored API keys.
+4. **Start everything** (the first run builds the image: several minutes):
+   ```bash
+   ./jf up
+   ```
+5. **Create your administrator account** (any address of the form `name@example.com`; no email is ever sent):
+   ```bash
+   ./jf admin you@example.com
+   ```
+6. **Open the app** in Chrome or another Chromium browser: <http://127.0.0.1:8000> and sign in.
+   *For use from other devices, or with Safari/Firefox, set up Tailscale HTTPS first (next section).*
 
-Bei eingegebener Listen-URL arbeitet die neue Suche listing-first und öffnet keine Anzeige-Einzelseiten. Der alte Fallback über die Firmen-Startseite (wenn keine Stellenkarten auslesbar sind) bleibt für allgemeine Firmenhomepages bestehen; dieser kann weiter einzelne Links betrachten. Die Jobtabelle bleibt kompatibel: Es wurde keine destruktive DB-Änderung vorgenommen, und Identität/Existenz werden über die bestehende Job-ID (Domain plus normalisierter Titel) geprüft.
+### First steps in the app
 
+1. **My account → API keys:** paste the key of your AI provider (it is stored encrypted and never shown again).
+2. **1. My profile:** paste your CV or skills. **2. Search settings:** your location, maximum travel time and what the ideal job looks like.
+3. **3. Companies:** add companies manually, or use *Discover companies* to find some near your location.
+4. **4. AI model:** pick a model (cheap ones are fine to start). Select a few companies and click **Start search**.
+5. Watch the bar at the top. When it finishes, sort by score and open the best jobs with **View job**.
 
-### Portal-spezifische Crawl-Hinweise (18.11.2026)
+Coming from the old single-user version? Import your old `jobfinder.db`: **My account → Import data** (preview first, nothing is written until you confirm), or `./jf import path/to/jobfinder.db you@example.com --dry-run`.
 
-- Liebherr liefert die aktuelle 10er-Stellenseite serverseitig in `__NEXT_DATA__.props.pageProps.hydrationData.jlpData.jobs`; `totalJobs`, `pageIndex` und `pageSize` stehen daneben. Pagination nutzt `p` beginnend bei 1. Die Filter- und Länderparameter der Start-URL müssen beim Folgen von Seitenlinks erhalten bleiben, da die Portal-Links sie auslassen.
-- Lindauer DORNIER stellt die Stellenkarte erst nach einem POST auf `/de/karriere/stellenportal/load_career_board_items/` bereit. Der HTTPX-Fetcher führt diesen Request vor einer optionalen Browser-Renderphase aus.
+## Use it from your phone and other computers: Tailscale (recommended)
 
+[Tailscale](https://tailscale.com) is a private VPN between *your* devices. It needs no domain name, no router configuration and no open port, and its free plan is enough. It also provides real HTTPS certificates, which JobFinder needs (it uses secure cookies).
 
-### Manuelle Pflege, Firmengröße und Filter (19.11.2026)
+1. Install Tailscale on the machine that runs JobFinder **and** on your phone/laptop, and sign in with the same account.
+2. In the Tailscale admin console (<https://login.tailscale.com/admin/dns>) enable **MagicDNS** and **HTTPS Certificates**.
+3. On the JobFinder machine, publish the app privately inside your tailnet:
+   ```bash
+   tailscale serve --bg 8000
+   ```
+   It prints an address like `https://my-computer.tail1234.ts.net`. (On macOS the app does not put `tailscale` in your PATH; run `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg 8000`.)
+4. Tell JobFinder its address. For a fresh install run `./jf init https://my-computer.tail1234.ts.net`; for an existing one, edit `APP_BASE_URL` in `.env.home` and run `./jf up`.
+5. Open that address on your phone (Tailscale must be connected there). Sign in.
 
-- Stellenkarten enthalten **Bearbeiten** für Score, KI-Zusammenfassung/-Begründung, Bewerbungs- und Absagedatum sowie Notiz. Ein manuell gesetzter Score bleibt bei Re-Analyse/Force erhalten und ist mit „manuell“ markiert; Score leeren setzt die KI-Bewertung wieder frei.
-- Firmen können Mitarbeiterzahl, Größenklasse und Quelle/Notiz pflegen. Die Firmengrößenschätzung recherchiert zuerst die Unternehmenswebsite (Startseite, Über-uns-/Unternehmens-/Karriereseite und Impressum, soweit intern verlinkt; zusätzlich eine eingetragene Karriereseite auf derselben Domain). Kompakter Seitentext wird per Regex nach expliziten Mitarbeiterzahlen durchsucht; nur wenn dies erfolglos ist, fragt Haiku die Website-Auszüge ab. Ohne belastbaren Treffer folgt Modellwissen als gekennzeichneter Fallback. Quelle, Konfidenz und Standort-/Gesamtzahl-Hinweis werden in den bestehenden Mitarbeiterfeldern gespeichert. Keine Abrufe/Scrapes von Kununu oder LinkedIn; keine optionale Websuche implementiert. Externe Datenübermittlung beschränkt sich auf Abrufe der Firmenwebsites und (bei Bedarf) den konfigurierten LLM-Provider. Die Recherche hat Timeouts, Größenbegrenzung und moderate Parallelität (4), protokolliert Erfolg/Fehler pro Firma, zählt LLM-Calls/Tokens/Kosten und respektiert Stopp. Einzelne Firmenfehler brechen den Lauf nicht ab. Vorhandene KI-Werte werden nur mit aktivierter Checkbox neu geschätzt; manuelle Einträge sind immer geschützt.
-- Größenfilter (Klassen sowie Min/Max), Stellen-Firmensuche und vorhandene Status-/Scorefilter sind kombinierbar; Filterzustände werden im Browser gespeichert. Excel-Bewerbungsexport enthält jetzt auch Absagedatum und Notiz.
-- Additive, idempotente SQLite-Migration ergänzt Stellenfelder `note`, `manual_score_override` und Firmenfelder `employees_estimate`, `employees_source`, `employees_note`, `employees_class`. Vor dem Ersetzen einer `jobfinder.db` unbedingt eine Sicherungskopie anlegen. Das Programm verändert die vorhandene DB selbst ausschließlich durch `ALTER TABLE ... ADD COLUMN`, sofern Spalten fehlen.
-- Neue API: `PATCH /api/jobs/{id}`; `POST /api/companies/estimate-size`. `GET /api/jobs` akzeptiert zusätzlich `company_q`, `min_score`, `max_score` für UND-verknüpfte Filter.
+> ⚠️ **It only works while the VPN is up and the computer is on.** JobFinder is reachable only when (a) the computer running it is **powered on and awake**, (b) Docker is running, and (c) Tailscale is connected on both devices. If the computer goes to sleep, the app becomes unreachable and a search in progress is **interrupted** ("Unterbrochen"): start it again when the computer is back. Nothing can wake a sleeping computer from your phone. For long searches keep the machine awake (macOS: `caffeinate -i` in a terminal, or the "prevent sleeping" power setting; Windows/Linux: your power settings), or run JobFinder on a small always-on machine.
+>
+> Do **not** use `tailscale funnel`: that would expose JobFinder to the public Internet.
+
+*Browser tip:* browsers with a built-in VPN or "secure DNS" (for example Opera) may be unable to resolve `*.ts.net` names. Turn those features off for this site, or use Safari/Chrome.
+
+## Use it like a native app (optional)
+
+JobFinder can be installed as an app: its own window and Dock/Start icon, no address bar, no tabs, no bookmarks, full screen possible, and your normal browser stays separate.
+
+- **Mac – Safari (macOS 14 Sonoma or later):** open your JobFinder address in Safari, sign in, then **File → Add to Dock…**, keep the name "JobFinder", **Add**. Full screen: green button or `Ctrl`+`Cmd`+`F`. Switch with `Cmd`+`Tab` or trackpad gestures like any app.
+- **Mac / Windows / Linux – Chrome or Edge:** open the address, then the install icon in the address bar, or menu **⋮ → Cast, save and share → Install JobFinder…** (Edge: **Apps → Install this site as an app**).
+- **iPhone / iPad – Safari:** **Share → Add to Home Screen.**
+- **Android – Chrome:** **⋮ → Install app.**
+
+Notes: the installed app keeps its own session, so you sign in once inside it. Links to job postings open in your default browser (Safari) or in a small window (Chrome). It still needs the computer, Docker and Tailscale to be running, exactly as above.
+
+## Everyday commands
+
+Run them from the project folder.
+
+| Command | What it does |
+|---|---|
+| `./jf up` | Build and start (also applies updates and database migrations) |
+| `./jf status` | State of the services and the latest backup |
+| `./jf stop` / `./jf down` | Stop / remove the containers (your data is kept) |
+| `./jf logs [web\|worker\|db\|backup]` | Show logs |
+| `./jf admin EMAIL` | Create or promote an administrator |
+| `./jf user EMAIL` | Create an ordinary account (no email needed) |
+| `./jf passwd EMAIL` | Set a new password for an account |
+| `./jf users` | List accounts |
+| `./jf backup` | Back up the database now |
+| `./jf restore FILE` | Restore a backup (a safety backup is made first) |
+| `./jf import DB EMAIL [--dry-run\|--replace]` | Import an old `jobfinder.db` |
+
+### Accounts
+
+Sign-up is **closed** by default: the administrator creates accounts, on the **Admin** page (*Add user*) or with `./jf user`. Each account only sees its own data. There is no email server, so "forgot password" is hidden: the administrator sets a new password (*Set password* or `./jf passwd`). If you want sign-up by email, see `docs/OPERATIONS.md`.
+
+### Backups
+
+A backup of the database is written **automatically** to `./backups` at least every 24 hours (also after the computer wakes up) and kept for 14 days. Point `BACKUP_DIR` in `.env.home` at a folder that your NAS or cloud sync picks up. A backup contains all users' data, the API keys (**encrypted**) and password hashes, but **not** `.env.home`.
+
+**Keep two things outside the machine:** the `APP_ENCRYPTION_KEY` line and a copy of `.env.home`. Test a restore once (`./jf restore backups/jobfinder-….sql.gz`) so you know it works.
+
+### Updating
+
+```bash
+./jf backup
+git pull          # or download the new version
+./jf up
+```
+
+More (moving the folder, key rotation, all settings, troubleshooting): [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+## Configuration
+
+`./jf init` writes `.env.home` from [`.env.home.example`](.env.home.example). The most useful settings:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `APP_BASE_URL` | `https://localhost` | The HTTPS address you open the app with (your Tailscale address) |
+| `MAX_RUN_COST_USD` / `MAX_USER_MONTH_COST_USD` | 5 / 30 | AI cost limits (also editable on the Admin page) |
+| `MAX_CONCURRENT_RUNS` / `MAX_PARALLELISM` | 1 / 2 | How many searches at once / companies in parallel (raise on bigger machines) |
+| `JOBFINDER_MAX_PAGES` / `JOBFINDER_MAX_OFFERS` | 20 / 300 | Default pages and offers read per company (also settable per search in the form; max 100 / 5000) |
+| `BACKUP_DIR`, `BACKUP_KEEP_DAYS` | `./backups`, 14 | Where backups go and how long they are kept |
+| `CRAWLER_CONTACT` | *(project URL)* | **Put your own contact here.** It is sent to websites in the crawler's User-Agent |
+
+Settings in your shell environment override `.env.home` when Docker starts, so check `env | grep JOBFINDER` if a value does not seem to apply.
+
+## Costs and AI providers
+
+You pay your AI provider directly; JobFinder adds no fee. Keys are entered per user on the account page and are encrypted at rest. Supported providers: Anthropic (Claude), Google (Gemini), OpenAI, DeepSeek, OpenRouter, DashScope (Qwen); Google Maps is optional for company discovery. The model list and the prices (USD per million tokens) live in the database and are editable on the **Admin** page; the bundled prices ([`models.json`](models.json)) are **indicative and not guaranteed to be current: check your provider's price list**.
+
+Cost controls: estimate before every run (with a confirmation if it exceeds your limit), a hard limit per run (the run stops itself), a monthly limit per user, and a live counter in the top bar.
+
+## Privacy and security
+
+- **Your data stays on your machine.** What leaves it: your profile text, criteria and extracts of job postings are sent to the AI provider you chose (using your key); requests to company websites; location text to OpenStreetMap/Nominatim and, only if you add a key, Google Maps.
+- **Isolation between users** is enforced inside PostgreSQL (row-level security). The administrator sees accounts and totals only.
+- **API keys** are encrypted (Fernet) with a master key that is not in the database, never returned by the API and masked in logs.
+- **Hardened containers:** non-root, read-only filesystem, no Linux capabilities. The database has no Internet access and no published port.
+- **Crawler safety:** requests to private/internal addresses are blocked (including DNS-rebinding tricks); the headless browser is forced through a filtering proxy.
+- **Strict content-security policy**, CSRF protection, rate limiting, login lockout.
+
+Design details and limits: [docs/SECURITY-DESIGN.md](docs/SECURITY-DESIGN.md). To report a vulnerability see [SECURITY.md](SECURITY.md).
+
+The `/legal` and `/privacy` pages are **templates** (`static/legal.html`, `static/privacy.html`) with highlighted placeholders. If you give other people access, fill them in and have them reviewed.
+
+## Responsible crawling
+
+Only fetch websites whose terms and `robots.txt` allow automated access. JobFinder obeys `robots.txt`, waits at least 2 seconds between requests to the same site (shared across all users), caches public pages for 12 hours and identifies itself with your `CRAWLER_CONTACT`. It does not bypass logins, paywalls, CAPTCHAs or other protections, and it does not scrape LinkedIn or Kununu. You are responsible for lawful use. This is not legal advice.
+
+## Known limitations
+
+- **Beta software.** Interfaces and data formats may still change between versions.
+- The interface is German with a partial English translation; a few labels stay German in English mode. AI reasoning texts are written in German.
+- Some internal log messages and code comments are in French or German.
+- Career sites differ a lot. Some need *Browser mode* (slower, uses more memory); a few cannot be read at all. A job portal's own search page is not the same as a company career page.
+- AI scores are suggestions and can be wrong. Always read the posting.
+- Tested on macOS with Docker Desktop. Linux, Windows (WSL2) and Raspberry Pi are not verified.
+- The headless browser runs without its sandbox inside Docker (not possible there). Mitigations are described in the security notes.
+
+## Troubleshooting
+
+| Symptom | Likely cause / fix |
+|---|---|
+| `./jf: no such file or directory` | You are not in the project folder: `cd` into it first |
+| "Cross-site request refused" when signing in | `APP_BASE_URL` does not match the address you use. Fix it in `.env.home`, then `./jf up` |
+| Page does not load on the phone | Computer asleep, Docker stopped, or Tailscale off (`./jf status`, Tailscale icon) |
+| Address works in one browser but not another | Built-in VPN / secure DNS in that browser (see browser tip above) |
+| Search shows "Unterbrochen" | The computer slept or Docker restarted: start the search again |
+| No AI model can be selected | Save your provider key under *My account → API keys* |
+| `robots.txt untersagt …` in the log | The site forbids robots: this is intentional |
+| `./jf up` says the web service is not healthy | `./jf logs web`; usually a wrong value in `.env.home` |
+
+## Development
+
+```bash
+docker compose -f docker-compose.dev.yml up -d db   # PostgreSQL for tests on port 5433
+python3 -m venv .venv-dev && .venv-dev/bin/pip install -r requirements-dev.txt
+.venv-dev/bin/python -m pytest -q                   # ~350 tests
+./start-dev.sh                                      # run with hot reload on http://127.0.0.1:8000
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Version history: [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+JobFinder is licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)**. In plain words: you may use, study and modify it for **personal and other non-commercial purposes** (hobby and private use, research, education, charities, public institutions). **Use by a company for commercial purposes requires my prior written permission**: contact me through my GitHub profile, [@Rokai-Jibe](https://github.com/Rokai-Jibe). This is a *source-available* licence, **not** an OSI-approved open-source licence. This summary is not legal advice; the licence text applies.
+
+## Disclaimer
+
+JobFinder is an independent project and is not affiliated with any employer, job board or AI provider. Results are generated automatically and may be incomplete or wrong.

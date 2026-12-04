@@ -1,0 +1,28 @@
+# Rien de personnel ni de local ne doit entrer dans l'image
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite*
+backup/
+backups/
+private/
+venv/
+.venv/
+.venv-dev/
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+docs/
+geocode_cache.json
+companies.json
+setup.log
+favicon (1).ico
+start.sh
+start.bat
+start.command
+start-dev.sh
+docker-compose*.yml

@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 
 import db
 import llm
+from jobfinder.logsafe import safe_error
 
 BASE_CATEGORIES = ["Maschinenbau", "Elektrotechnik", "Bauplanung/Architektur", "Handwerk",
                   "Handel/Verkauf", "Dienstleistung", "Gastronomie", "Friseur/Körperpflege",
@@ -14,8 +15,6 @@ BASE_CATEGORIES = ["Maschinenbau", "Elektrotechnik", "Bauplanung/Architektur", "
 def category_list():
     return list(dict.fromkeys(BASE_CATEGORIES + db.categories()))
 
-
-CATEGORIES = category_list()
 
 RULES = [
     ("Friseur/Körperpflege", r"friseur|barber|kosmetik|beauty|nagelstudio|fußpflege|fusspflege|hairstyl|hairdresser"),
@@ -176,7 +175,7 @@ async def classify_companies(model, force=False, stop_event=None, state=None, ll
                 mapped = await call_batch(batch)
             except Exception as exc:
                 mapped = {}
-                state.setdefault("log", []).append(f"✗ {label}: {type(exc).__name__}: {exc}")
+                state.setdefault("log", []).append(f"✗ {label}: {safe_error(exc)}")
             missing = [idx for idx in range(len(batch)) if idx not in mapped]
             # Retry omitted/invalid answers once in smaller groups.
             retry_size = max(1, min(10, batch_size // 4))
@@ -190,7 +189,7 @@ async def classify_companies(model, force=False, stop_event=None, state=None, ll
                     for local_idx, category in retried.items():
                         mapped[indices[local_idx]] = category
                 except Exception as exc:
-                    state.setdefault("log", []).append(f"✗ Retry {label}: {type(exc).__name__}: {exc}")
+                    state.setdefault("log", []).append(f"✗ Retry {label}: {safe_error(exc)}")
             for idx, company in enumerate(batch):
                 if stop_event and stop_event.is_set():
                     break

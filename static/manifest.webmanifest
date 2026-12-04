@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "JobFinder",
+  "short_name": "JobFinder",
+  "description": "Stellen auf Karriereseiten finden und mit KI bewerten – privat auf dem eigenen Server.",
+  "lang": "de",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#f3efff",
+  "theme_color": "#f3efff",
+  "orientation": "any",
+  "categories": ["productivity", "business"],
+  "icons": [
+    {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/static/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any"}
+  ]
+}

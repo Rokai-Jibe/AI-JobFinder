@@ -5,6 +5,10 @@ from urllib.parse import urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
+from jobfinder import netguard, polite
+from jobfinder.browser import close_browser, launch_browser
+from jobfinder.config import get_settings
+
 CAREER_WORDS = re.compile(r"karriere|careers?|jobs?\b|stellenangebote|offene[-_ ]?stellen|stellen|ausbildung|bewerbung|arbeiten[-_ ]?bei|vacancies|vacanc|join[-_ ]?us|work[-_ ]?with[-_ ]?us", re.I)
 DETAIL_WORDS = re.compile(r"job|stelle|position|vacanc|ausschreibung|projekt|ingenieur|leiter|manager|techniker", re.I)
 PRIORITY     = re.compile(r"projekt|leit|manager|ingenieur|techni|koordinat|lead", re.I)
@@ -272,28 +276,31 @@ class Crawler:
     def last_career_url(self, value): self._last_career_url.set(value)
 
     async def start(self):
-        self.http = httpx.AsyncClient(timeout=httpx.Timeout(35, connect=10), follow_redirects=True,
-                                      headers={"User-Agent": "Mozilla/5.0 (JobFinder; private Nutzung)"})
+        # Client protégé (SSRF) + politesse (robots.txt, délai par domaine partagé) : aucune requête n'échappe à ces deux contrôles.
+        self.http = netguard.make_client(timeout=httpx.Timeout(35, connect=10), follow_redirects=True)
+        self.gate = polite.PoliteGate(self.http)
+        self.max_bytes = get_settings().max_response_bytes
         self.bsem = asyncio.Semaphore(3)            # max. 3 Browser-Tabs gleichzeitig
         self.domain_semaphores = defaultdict(lambda: asyncio.Semaphore(2))
         if self.use_browser:
             try:
                 from playwright.async_api import async_playwright
                 self._pw = await async_playwright().start()
-                self.browser = await self._pw.chromium.launch()
+                self.browser, self._proxy = await launch_browser(self._pw)
             except Exception as e:
                 print("⚠ Playwright nicht verfügbar – nur einfacher Crawler:", e)
 
     async def stop(self):
         await self.http.aclose()
         if self.browser:
-            await self.browser.close()
+            await close_browser(self.browser, getattr(self, "_proxy", None))
             await self._pw.stop()
 
     async def _render(self, url):
         """Render SPA career pages; capture internal JSON/XHR and trigger common lazy pagination."""
         async with self.bsem:
-            ctx = await self.browser.new_context(locale="de-DE")
+            ctx = await self.browser.new_context(locale="de-DE", user_agent=polite.user_agent() + " Chromium")
+            await netguard.guard_context(ctx)
             page = await ctx.new_page()
             captured = []
             async def on_response(response):
@@ -355,14 +362,26 @@ class Crawler:
         html, final = None, url
         self.last_fetch_error = None
         self._render_json.set([])
+        use_browser = bool(self.browser)
+        shared = await asyncio.to_thread(polite.cache_get, url, use_browser)
+        if shared is not None:
+            try: self._render_json.set(json.loads(shared["api_json"]) if shared["api_json"] else [])
+            except (ValueError, TypeError): self._render_json.set([])
+            return shared["content"], shared["final_url"]
         try:
-            r = await self.http.get(url)
-            if r.status_code >= 500 or r.status_code in (408, 429):
-                self.last_fetch_error = f"HTTP {r.status_code}"
-            elif r.status_code < 400 and "html" in r.headers.get("content-type", ""):
-                html, final = r.text, str(r.url)
-            elif r.status_code >= 400:
-                self.last_fetch_error = f"HTTP {r.status_code}"
+            r = await self.gate.get(url, self.max_bytes)
+            if r.status >= 500 or r.status in (408, 429):
+                self.last_fetch_error = f"HTTP {r.status}"
+            elif r.status < 400 and "html" in r.content_type:
+                html, final = r.text, r.url
+            elif r.status >= 400:
+                self.last_fetch_error = f"HTTP {r.status}"
+        except polite.RobotsDenied as exc:
+            self.last_fetch_error = f"robots.txt: {exc}"
+            return None, url                  # pas de contournement par le navigateur
+        except netguard.BlockedURL as exc:
+            self.last_fetch_error = f"Blockiert: {exc}"
+            return None, url
         except Exception as exc:
             self.last_fetch_error = f"{type(exc).__name__}: {exc}"
         # Dornier's page deliberately leaves its vacancies out of the initial HTML;
@@ -374,11 +393,12 @@ class Crawler:
             match = re.search(r"(?:const|let)\s+formUrl\s*=\s*['\"]([^'\"]*load_career_board_items/?)['\"]", html, re.I)
             endpoint = urljoin(final, match.group(1)) if match else urljoin(final.rstrip("/") + "/", "load_career_board_items/")
             try:
-                response = await self.http.post(endpoint, data={}, headers={"Referer": final, "X-Requested-With": "XMLHttpRequest"})
-                if response.status_code < 400 and response.text.strip():
+                response = await self.gate.post(endpoint, self.max_bytes, data={}, headers={"Referer": final, "X-Requested-With": "XMLHttpRequest"})
+                if response.status < 400 and response.text.strip():
                     self._render_json.set([])
-                    return response.text, str(response.url)
-                self.last_fetch_error = f"Dornier POST HTTP {response.status_code}"
+                    await asyncio.to_thread(polite.cache_put, url, use_browser, response.url, response.text)
+                    return response.text, response.url
+                self.last_fetch_error = f"Dornier POST HTTP {response.status}"
             except Exception as exc:
                 self.last_fetch_error = f"Dornier POST {type(exc).__name__}: {exc}"
         text_len = len(visible_text(html)) if html else 0
@@ -387,12 +407,26 @@ class Crawler:
                     or "<iframe" in (html or "").lower())
         if needs_js and self.browser:
             try:
+                await self.gate.prepare(url)
                 rendered = await self._render(url)
                 self.last_fetch_error = None
+                await self._cache_result(url, use_browser, rendered)
                 return rendered
+            except (polite.RobotsDenied, netguard.BlockedURL) as exc:
+                self.last_fetch_error = f"{type(exc).__name__}: {exc}"
             except Exception as exc:
                 self.last_fetch_error = f"{type(exc).__name__}: {exc}"
+        elif html:
+            await self._cache_result(url, use_browser, (html, final))
         return html, final
+
+    async def _cache_result(self, url, use_browser, result):
+        html, final = result
+        if not html or self.last_fetch_error:
+            return
+        try: api = json.dumps(self._render_json.get() or [], ensure_ascii=False)
+        except (TypeError, ValueError): api = None
+        await asyncio.to_thread(polite.cache_put, url, use_browser, final or url, html, api if api != "[]" else None)
 
     async def fetch(self, url):
         """Fetch with hard per-page deadline and bounded 429/5xx retries per host."""
@@ -466,7 +500,11 @@ class Crawler:
                 ranked[url] = max(score, ranked.get(url, -1))
         return [u for u, _ in sorted(ranked.items(), key=lambda pair: (-pair[1], pair[0]))]
 
-    async def crawl_jobs(self, listing_url, max_pages=40, max_offers=1500, page_timeout=45):
+    async def crawl_jobs(self, listing_url, max_pages=None, max_offers=None, page_timeout=None):
+        cfg = get_settings()
+        max_pages = min(int(max_pages or cfg.crawl_max_pages), 100)
+        max_offers = min(int(max_offers or cfg.crawl_max_offers), 5000)
+        page_timeout = int(page_timeout or cfg.crawl_page_timeout)
         """Collect listing rows only; page failures are recorded and never discard prior rows."""
         jobs, errors, visited, current = [], [], set(), listing_url
         seen_jobs = set()

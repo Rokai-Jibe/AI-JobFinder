@@ -1,0 +1,71 @@
+(()=>{
+const T={de:{title:'Administration',back:'← Zurück zu JobFinder',account:'Mein Konto',
+privacy_note:'Aus Datenschutzgründen siehst du hier nur Konten und Summen – niemals Profile, Firmen, Stellen, Protokolle oder API-Schlüssel der Nutzer.',
+ov_title:'Übersicht',lim_title:'Kostenlimits',lim_hint:'Grenzen für KI-Kosten (Schätzung). 0 = kein Limit. Gilt sofort für alle Nutzer.',
+inv_title:'Einladungen',inv_hint:'Der Code wird nur einmal angezeigt und ist einmalig verwendbar.',inv_create:'Code erzeugen',inv_code:'Neuer Code (jetzt kopieren, wird nicht erneut angezeigt):',
+usr_title:'Benutzer',usr_new:'Benutzer anlegen',usr_new_hint:'Legt ein bestätigtes Konto ohne E-Mail an. Gib der Person das Passwort selbst weiter; sie kann es danach unter „Mein Konto“ ändern.',l_pw:'Passwort (mind. 10 Zeichen)',usr_create:'Anlegen',set_pw:'Passwort setzen',pw_for:'Neues Passwort',pw_ok:'Passwort gesetzt, Sitzungen beendet.',user_created:'Konto angelegt.',user_exists:'Diese E-Mail hat schon ein Konto.',invalid_email:'Ungültige E-Mail-Adresse (Form: name@beispiel.de; „.local“, „.test“ oder ohne Punkt nach dem @ gehen nicht).',use_account_page:'Dein eigenes Passwort änderst du unter „Mein Konto“.',password_too_short:'Passwort zu kurz (mind. 10 Zeichen).',password_too_long:'Passwort zu lang.',password_too_weak:'Passwort zu einfach.',password_same_as_email:'Das Passwort darf nicht der E-Mail entsprechen.',mod_title:'KI-Modelle',mod_hint:'Preise je 1 Mio. Tokens (USD). Inaktive Modelle sind für niemanden wählbar.',mod_new:'Neues Modell',mod_add:'Hinzufügen',
+save:'Speichern',saved:'Gespeichert.',revoke:'Widerrufen',activate:'Aktivieren',deactivate:'Deaktivieren',unlock:'Entsperren',confirm_deactivate:'Konto wirklich deaktivieren? Die Person wird sofort abgemeldet.',confirm_revoke:'Einladung widerrufen?',
+generic:'Fehler. Bitte später erneut versuchen.',cannot_disable_self:'Du kannst dein eigenes Konto nicht deaktivieren.',last_admin:'Der letzte Administrator kann nicht deaktiviert werden.',invalid_input:'Eingabe ungültig.',invalid_model:'Modell ungültig.',invalid_base_url:'Ungültige Adresse.',
+users_total:'Konten',users_active:'Aktive Konten',users_unconfirmed:'Unbestätigt',users_locked:'Gesperrt',sessions_active:'Aktive Sitzungen',tasks_running:'Läufe aktiv',tasks_queued:'In Warteschlange',month_runs:'Läufe (Monat)',month_cost_usd:'Kosten Monat (USD)',month_calls:'KI-Aufrufe (Monat)',companies_total:'Firmen (gesamt)',jobs_total:'Stellen (gesamt)',crawl_cache_pages:'Seiten im Cache',invitations_open:'Offene Einladungen',
+c_email:'E-Mail',c_role:'Rolle',c_state:'Status',c_last:'Letzte Anmeldung',c_logins:'Anmeldungen',c_note:'Notiz',c_exp:'Läuft ab',c_created:'Erstellt',c_actions:'Aktionen',c_label:'Name',c_provider:'Anbieter',c_in:'Input $',c_out:'Output $',c_active:'Aktiv',c_order:'Reihenfolge',c_url:'Adresse (optional)',
+l_run:'Pro Lauf (USD)',l_month:'Pro Nutzer und Monat (USD)',l_days:'Gültig (Tage)',l_model:'Modell',l_in:'Input $/Mio.',l_out:'Output $/Mio.',s_active:'aktiv',s_disabled:'deaktiviert',s_unconfirmed:'unbestätigt',s_locked:'gesperrt',i_open:'offen',i_used:'verwendet',i_expired:'abgelaufen',none:'–'},
+en:{title:'Administration',back:'← Back to JobFinder',account:'My account',
+privacy_note:'For privacy reasons you only see accounts and totals here – never users\' profiles, companies, jobs, logs or API keys.',
+ov_title:'Overview',lim_title:'Cost limits',lim_hint:'Limits for AI costs (estimate). 0 = no limit. Applies immediately to all users.',
+inv_title:'Invitations',inv_hint:'The code is shown only once and can be used once.',inv_create:'Create code',inv_code:'New code (copy it now, it will not be shown again):',
+usr_title:'Users',usr_new:'Add user',usr_new_hint:'Creates a confirmed account without email. Hand the password to the person yourself; they can change it under “My account”.',l_pw:'Password (min. 10 characters)',usr_create:'Create',set_pw:'Set password',pw_for:'New password',pw_ok:'Password set, sessions ended.',user_created:'Account created.',user_exists:'This email already has an account.',invalid_email:'Invalid email address (form: name@example.com; “.local”, “.test” or no dot after the @ are not accepted).',use_account_page:'Change your own password under “My account”.',password_too_short:'Password too short (min. 10 characters).',password_too_long:'Password too long.',password_too_weak:'Password too weak.',password_same_as_email:'The password must not equal the email.',mod_title:'AI models',mod_hint:'Prices per 1M tokens (USD). Inactive models cannot be selected by anyone.',mod_new:'New model',mod_add:'Add',
+save:'Save',saved:'Saved.',revoke:'Revoke',activate:'Activate',deactivate:'Deactivate',unlock:'Unlock',confirm_deactivate:'Really deactivate this account? The person is signed out immediately.',confirm_revoke:'Revoke this invitation?',
+generic:'Error. Please try again later.',cannot_disable_self:'You cannot deactivate your own account.',last_admin:'The last administrator cannot be deactivated.',invalid_input:'Invalid input.',invalid_model:'Invalid model.',invalid_base_url:'Invalid address.',
+users_total:'Accounts',users_active:'Active accounts',users_unconfirmed:'Unconfirmed',users_locked:'Locked',sessions_active:'Active sessions',tasks_running:'Runs active',tasks_queued:'Queued',month_runs:'Runs (month)',month_cost_usd:'Cost this month (USD)',month_calls:'AI calls (month)',companies_total:'Companies (total)',jobs_total:'Jobs (total)',crawl_cache_pages:'Cached pages',invitations_open:'Open invitations',
+c_email:'Email',c_role:'Role',c_state:'State',c_last:'Last sign-in',c_logins:'Sign-ins',c_note:'Note',c_exp:'Expires',c_created:'Created',c_actions:'Actions',c_label:'Name',c_provider:'Provider',c_in:'Input $',c_out:'Output $',c_active:'Active',c_order:'Order',c_url:'Address (optional)',
+l_run:'Per run (USD)',l_month:'Per user and month (USD)',l_days:'Valid (days)',l_model:'Model',l_in:'Input $/M',l_out:'Output $/M',s_active:'active',s_disabled:'disabled',s_unconfirmed:'unconfirmed',s_locked:'locked',i_open:'open',i_used:'used',i_expired:'expired',none:'–'}};
+let lang=localStorage.getItem('lang')||localStorage.getItem('jobfinder-language')||((navigator.language||'de').startsWith('en')?'en':'de'),csrf=null,cache={};
+const $=id=>document.getElementById(id),tr=k=>(T[lang]&&T[lang][k])||T.de[k]||k;
+function el(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==='class')e.className=v;else if(k==='text')e.textContent=v;else if(k==='checked'||k==='value')e[k]=v;else e.setAttribute(k,v)}kids.forEach(c=>e.append(c));return e}
+function say(text,kind){const m=$('msg');m.textContent=text;m.className=kind||''}
+async function api(path,opt={}){const method=(opt.method||'GET').toUpperCase();const headers={'Content-Type':'application/json'};
+ if(method!=='GET'){if(!csrf){const r=await fetch('/api/auth/me',{credentials:'same-origin'});if(r.status===401){location.href='/login';throw Error()}csrf=(await r.json()).csrf_token}headers['X-CSRF-Token']=csrf}
+ const r=await fetch(path,{...opt,method,headers,credentials:'same-origin'});let d={};try{d=await r.json()}catch{}
+ if(r.status===401){location.href='/login';throw Error()}if(r.status===403){location.href='/';throw Error()}
+ if(!r.ok){const e=new Error(tr(d.code)||tr('generic'));e.code=d.code;throw e}return d}
+const fail=e=>say(e.message||tr('generic'),'err');
+const fmt=iso=>iso?new Date(iso).toLocaleString(lang==='de'?'de-DE':'en-GB'):tr('none');
+function table(headKeys,rows){const t=el('table'),h=el('tr');headKeys.forEach(k=>h.append(el('th',{text:tr(k)})));t.append(el('thead',{},h));const b=el('tbody');rows.forEach(r=>b.append(r));t.append(b);return t}
+function btn(text,fn,cls='small'){const b=el('button',{type:'button',class:cls,text});b.addEventListener('click',fn);return b}
+
+async function loadOverview(){const d=await api('/api/admin/overview');const s=d.stats;cache.overview=d;
+ const items=[['users_total',s.users_total],['users_active',s.users_active],['users_unconfirmed',s.users_unconfirmed],['users_locked',s.users_locked],['sessions_active',s.sessions_active],['tasks_running',s.tasks_running],['tasks_queued',s.tasks_queued],['month_runs',s.month_runs],['month_cost_usd','$'+Number(s.month_cost_usd).toFixed(2)],['month_calls',s.month_calls],['companies_total',s.companies_total],['jobs_total',s.jobs_total],['crawl_cache_pages',s.crawl_cache_pages],['invitations_open',d.invitations_open]];
+ const box=$('stats');box.replaceChildren();items.forEach(([k,v])=>box.append(el('div',{class:'stat'},el('span',{text:tr(k)}),el('b',{text:String(v)}))));
+ $('limRun').value=d.limits.max_run_cost_usd;$('limMonth').value=d.limits.max_user_month_cost_usd}
+async function loadUsers(){const d=await api('/api/admin/users');const rows=d.users.map(u=>{
+  const states=[u.is_active?tr('s_active'):tr('s_disabled')];if(!u.confirmed)states.push(tr('s_unconfirmed'));if(u.locked)states.push(tr('s_locked'));
+  const actions=el('td');
+  actions.append(btn(u.is_active?tr('deactivate'):tr('activate'),async()=>{if(u.is_active&&!confirm(tr('confirm_deactivate')))return;try{await api(`/api/admin/users/${u.id}/active`,{method:'POST',body:JSON.stringify({active:!u.is_active})});say(tr('saved'),'okmsg');refresh()}catch(e){fail(e)}}));
+  actions.append(btn(tr('set_pw'),()=>{const box=actions.querySelector('.pwbox');if(box){box.remove();return}
+    const input=el('input',{type:'password',autocomplete:'new-password','aria-label':tr('pw_for'),placeholder:tr('pw_for')});
+    const go=btn(tr('save'),async()=>{try{await api(`/api/admin/users/${u.id}/password`,{method:'POST',body:JSON.stringify({password:input.value})});say(tr('pw_ok'),'okmsg');refresh()}catch(e){fail(e)}});
+    actions.append(el('div',{class:'pwbox'},input,go))}));
+  if(u.locked)actions.append(btn(tr('unlock'),async()=>{try{await api(`/api/admin/users/${u.id}/unlock`,{method:'POST'});say(tr('saved'),'okmsg');refresh()}catch(e){fail(e)}}));
+  return el('tr',{},el('td',{text:u.email}),el('td',{text:u.role}),el('td',{},el('span',{class:'badge '+(u.is_active?'on':'off'),text:states.join(' · ')})),el('td',{text:fmt(u.last_login_at)}),el('td',{text:String(u.login_count)}),actions)});
+ $('users').replaceChildren(table(['c_email','c_role','c_state','c_last','c_logins','c_actions'],rows))}
+async function loadInvites(){const d=await api('/api/admin/invitations');const rows=d.invitations.map(i=>el('tr',{},el('td',{text:i.note||tr('none')}),el('td',{text:tr('i_'+i.state)}),el('td',{text:fmt(i.created_at)}),el('td',{text:fmt(i.expires_at)}),
+  el('td',{},i.state==='used'?'':btn(tr('revoke'),async()=>{if(!confirm(tr('confirm_revoke')))return;try{await api('/api/admin/invitations/'+i.id,{method:'DELETE'});refresh()}catch(e){fail(e)}}))));
+ $('invites').replaceChildren(table(['c_note','c_state','c_created','c_exp','c_actions'],rows))}
+async function loadModels(){const d=await api('/api/admin/models');cache.providers=d.providers;
+ const sel=$('mProvider');if(!sel.options.length)Object.entries(d.providers).forEach(([k,v])=>sel.append(el('option',{value:k,text:v})));
+ const rows=d.models.map(m=>{const f={label:el('input',{type:'text',value:m.label,maxlength:'120'}),inp:el('input',{type:'number',value:m.input_usd_per_million,min:'0',step:'0.01'}),out:el('input',{type:'number',value:m.output_usd_per_million,min:'0',step:'0.01'}),
+   url:el('input',{type:'text',value:m.base_url||'',maxlength:'300'}),act:el('input',{type:'checkbox',checked:!!m.active}),ord:el('input',{type:'number',value:m.sort_order||0,min:'-1000',max:'1000'})};
+  const save=btn(tr('save'),async()=>{try{const d2=await api('/api/admin/models',{method:'PUT',body:JSON.stringify({id:m.id,label:f.label.value,provider:m.provider,model:m.model,base_url:f.url.value||null,input_usd_per_million:Number(f.inp.value),output_usd_per_million:Number(f.out.value),active:f.act.checked,sort_order:Number(f.ord.value)})});say(tr('saved'),'okmsg');loadModels()}catch(e){fail(e)}});
+  return el('tr',{},el('td',{},el('code',{text:m.id})),el('td',{},f.label),el('td',{text:(d.providers[m.provider]||m.provider)}),el('td',{},f.inp),el('td',{},f.out),el('td',{},f.url),el('td',{},f.ord),el('td',{},f.act),el('td',{},save))});
+ $('models').replaceChildren(table(['ID','c_label','c_provider','c_in','c_out','c_url','c_order','c_active','c_actions'],rows))}
+function refresh(){return Promise.all([loadOverview(),loadUsers(),loadInvites(),loadModels()]).catch(fail)}
+
+$('limitsForm').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/admin/limits',{method:'PUT',body:JSON.stringify({max_run_cost_usd:Number($('limRun').value),max_user_month_cost_usd:Number($('limMonth').value)})});say(tr('saved'),'okmsg')}catch(err){fail(err)}});
+$('inviteForm').addEventListener('submit',async e=>{e.preventDefault();try{const d=await api('/api/admin/invitations',{method:'POST',body:JSON.stringify({note:$('invNote').value,days:Number($('invDays').value)})});
+ const box=$('newCode');box.replaceChildren(el('div',{text:tr('inv_code')}),el('code',{text:d.code}));box.hidden=false;$('invNote').value='';loadInvites()}catch(err){fail(err)}});
+$('userForm').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/admin/users',{method:'POST',body:JSON.stringify({email:$('uEmail').value,password:$('uPw').value,role:$('uRole').value,language:lang})});$('userForm').reset();say(tr('user_created'),'okmsg');refresh()}catch(err){fail(err)}});
+$('modelForm').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/admin/models',{method:'PUT',body:JSON.stringify({id:$('mId').value,label:$('mLabel').value,provider:$('mProvider').value,model:$('mModel').value,input_usd_per_million:Number($('mIn').value),output_usd_per_million:Number($('mOut').value),active:true})});$('modelForm').reset();say(tr('saved'),'okmsg');loadModels()}catch(err){fail(err)}});
+function apply(){document.documentElement.lang=lang;document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=tr(e.dataset.i18n));document.title='JobFinder – '+tr('title')}
+document.querySelectorAll('[data-lang]').forEach(b=>b.addEventListener('click',()=>{lang=b.dataset.lang;localStorage.setItem('lang',lang);apply();refresh()}));
+apply();refresh();
+})();
