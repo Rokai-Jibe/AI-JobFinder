@@ -1,3 +1,5 @@
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy_Me_A_Coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/RokaiJibe)
+
 # JobFinder
 
 **Selbst gehosteter KI-Assistent für die Jobsuche, mehrbenutzerfähig.** JobFinder findet Unternehmen in deiner Nähe, liest deren Karriereseiten und bewertet jede offene Stelle anhand *deines* Profils und *deiner* Kriterien. So liest du die 20 passenden Stellen statt 2.000 Anzeigen durchzublättern.
