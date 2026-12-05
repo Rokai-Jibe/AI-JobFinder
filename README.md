@@ -246,4 +246,4 @@ JobFinder is licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE
 
 ## Disclaimer
 
-JobFinder is an independent project and is not affiliated with any employer, job board or AI provider. Results are generated automatically and may be incomplete or wrong.
+JobFinder is an independent project and is not affiliated with any employer, job board or AI provider. Results are generated automatically and may be incomplete or wrong. The software is vibe coded using AI.
