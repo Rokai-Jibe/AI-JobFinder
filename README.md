@@ -1,3 +1,4 @@
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy_Me_A_Coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/RokaiJibe)
 # JobFinder
 
 **Self-hosted, multi-user AI job search assistant.** JobFinder discovers companies near you, reads their career pages, and scores every open position against *your* profile and criteria, so you read the 20 jobs that matter instead of browsing 2,000.
