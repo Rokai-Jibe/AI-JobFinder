@@ -4,7 +4,7 @@
 cd "$(dirname "$0")" || exit 1
 ENV_FILE="${JF_ENV_FILE:-.env.home}"   # (JF_ENV_FILE / COMPOSE_PROJECT_NAME: to test next to a real installation)
 DC=(docker compose --env-file "$ENV_FILE" -f docker-compose.home.yml)
-export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
+command -v docker >/dev/null 2>&1 || export PATH="${JF_DOCKER_BIN_DIR:-/Applications/Docker.app/Contents/Resources/bin}:$PATH"   # (a docker already on the PATH always wins)
 
 say()  { printf '%s\n' "$*"; }
 die()  { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -31,8 +31,8 @@ cmd_init() {
   say "IMPORTANT - copy this key into your password manager. Without it, a restore cannot read the stored API keys:"
   say "  APP_ENCRYPTION_KEY=$fernet"
   say ""
-  say "Next steps:  ./jf up   then   ./jf admin you@example.com   then   ./jf url"
-  if [ "$url" = "https://localhost" ]; then
+  if [ -z "${JF_GUIDED:-}" ]; then say "Next steps:  ./jf up   then   ./jf admin you@example.com   then   ./jf url"; fi
+  if [ "$url" = "https://localhost" ] && [ -z "${JF_GUIDED:-}" ]; then
     say "(APP_BASE_URL is https://localhost: change it in $ENV_FILE once you know your Tailscale address, then ./jf up)"
   fi
   return 0
@@ -42,12 +42,12 @@ cmd_up() {
   need_env; need_docker
   "${DC[@]}" up -d --build --remove-orphans || die "start-up failed (see: ./jf logs)"
   say "Waiting for start-up ..."
-  for i in $(seq 1 60); do
+  for i in $(seq 1 150); do      # up to 5 minutes: a slow computer needs time to prepare the database
     st="$("${DC[@]}" ps --format '{{.Service}} {{.Health}}' web 2>/dev/null | awk '{print $2}')"
     [ "$st" = "healthy" ] && { say "JobFinder is ready.  ./jf url"; return 0; }
-    sleep 2
+    sleep "${JF_POLL_SLEEP:-2}"
   done
-  die "the web service did not become healthy within 2 minutes (see: ./jf logs web)"
+  die "the web service did not become healthy within 5 minutes. It may still be starting: wait a minute and run ./jf status . Otherwise see: ./jf logs web"
 }
 
 cmd_down()   { need_env; need_docker; "${DC[@]}" down; }
@@ -102,6 +102,204 @@ cmd_restore() {
   say "Restore finished. Check with ./jf status"
 }
 
+# ---------------------------------------------------------------- guided start, doctor, uninstall (macOS)
+# Same ideas as jf.cmd on Windows: show what will happen, ask you to TYPE a word before anything is removed, touch only a fixed list
+# of folders. JobFinder.command / Uninstall_JobFinder.command just call "./jf guided" / "./jf uninstall" when double-clicked.
+
+confirm_typed() {   # confirm_typed "Question?" WORD  ->  succeeds only if you type WORD exactly
+  printf '%s Type %s to confirm (anything else cancels): ' "$1" "$2"
+  ans=""; read -r ans || ans=""
+  [ "$ans" = "$2" ]
+}
+
+size_of() { du -sk "$1" 2>/dev/null | awk '{ if ($1 >= 1048576) printf "%.1f GB", $1/1048576; else printf "%.0f MB", $1/1024 }'; }
+free_gb() { df -k . 2>/dev/null | awk 'NR==2 { printf "%.1f", $4/1048576 }'; }
+docker_ready() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
+
+start_docker_desktop() {   # best effort: start Docker Desktop if it is installed but not running, wait up to 3 minutes
+  app="${JF_DOCKER_APP:-/Applications/Docker.app}"
+  [ -d "$app" ] || return 1
+  say "Starting Docker Desktop (this can take a minute) ..."
+  open -a "$app" >/dev/null 2>&1 || return 1
+  for i in $(seq 1 90); do sleep "${JF_POLL_SLEEP:-2}"; docker_ready && return 0; done
+  return 1
+}
+
+cmd_doctor() {   # informational: changes nothing
+  say "JobFinder - checking this computer"
+  warn=0
+  if [ "$(uname -s)" = "Darwin" ]; then
+    say "  macOS   : $(sw_vers -productVersion 2>/dev/null) ($(uname -m))"
+  else
+    say "  System  : $(uname -s) ($(uname -m))"
+  fi
+  mem="$(sysctl -n hw.memsize 2>/dev/null)"
+  if [ -n "$mem" ]; then
+    ram="$(awk -v b="$mem" 'BEGIN { printf "%.1f", b/1073741824 }')"
+    say "  Memory  : $ram GB"
+    if awk -v r="$ram" 'BEGIN { exit !(r < 4) }'; then say "  ! Less than 4 GB of memory: too little for JobFinder."; warn=$((warn+1)); fi
+  fi
+  fg="$(free_gb)"
+  if [ -n "$fg" ]; then
+    say "  Disk    : $fg GB free here"
+    if awk -v f="$fg" 'BEGIN { exit !(f < 5) }'; then say "  ! Less than 5 GB free: the first build may fail."; warn=$((warn+1)); fi
+  fi
+  if ! command -v docker >/dev/null 2>&1; then say "  ! Docker is not installed (https://www.docker.com/products/docker-desktop/)."; warn=$((warn+1))
+  elif docker_ready; then say "  Docker  : running"
+  else say "  Docker  : installed but not running (./jf guided will try to start it)"; fi
+  if [ "$warn" -eq 0 ]; then say "Everything looks fine."; else say "$warn point(s) to look at (see above)."; fi
+}
+
+open_app() {   # open the app in Chrome / Edge / Brave if one is installed (the best-known browsers); otherwise offer a download
+  port="$(getvar JOBFINDER_PORT)"; port="${port:-8000}"; url="http://127.0.0.1:$port"
+  apps="${JF_APPS_DIR:-/Applications}"
+  browser=""
+  for b in "Google Chrome" "Microsoft Edge" "Brave Browser"; do
+    if [ -d "$apps/$b.app" ] || [ -d "$HOME/Applications/$b.app" ]; then browser="$b"; break; fi
+  done
+  if [ -n "$browser" ]; then say "Opening $url in $browser ..."; open -a "$browser" "$url"; return 0; fi
+  say "Chrome, Edge or Brave were not found. Safari worked on the author's Mac; if you cannot sign in, install one of them."
+  say "  1  open the download page of Google Chrome"
+  say "  2  open the download page of Microsoft Edge"
+  say "  3  open the download page of Brave"
+  say "  Enter  continue with your default browser"
+  printf 'Your choice: '; c=""; read -r c || c=""
+  case "$c" in
+    1) open "https://www.google.com/chrome/";;
+    2) open "https://www.microsoft.com/edge";;
+    3) open "https://brave.com/download/";;
+  esac
+  say "Opening $url in your default browser ..."
+  open "$url"
+}
+
+cmd_guided() {   # what a double-click on JobFinder.command does
+  export JF_GUIDED=1
+  cmd_doctor; say ""
+  if ! docker_ready; then
+    command -v docker >/dev/null 2>&1 || die "Docker was not found. Install Docker Desktop first: https://www.docker.com/products/docker-desktop/  (see MACOS.md)"
+    start_docker_desktop || die 'Docker does not answer. Start Docker Desktop, wait until it says "Engine running", then try again.'
+  fi
+  if [ ! -f "$ENV_FILE" ]; then cmd_init; say ""; fi
+  cmd_up
+  say ""
+  printf 'E-mail address for the administrator account (leave empty if you already have one): '
+  mail=""; read -r mail || mail=""
+  if [ -n "$mail" ]; then cmd_admin "$mail"; fi
+  say ""
+  open_app
+  say "To stop JobFinder later: ./jf stop    To start it again: double-click JobFinder.command"
+}
+
+uninstall_project() {   # $1 = 1 to delete the data too. Returns 1 if you cancelled.
+  if ! docker_ready; then
+    command -v docker >/dev/null 2>&1 || { say "Docker is not installed: nothing to remove from Docker."; return 0; }
+    start_docker_desktop || { say "Docker does not start: skipping the JobFinder step (removing Docker Desktop below also removes its data)."; return 0; }
+  fi
+  if [ -f "$ENV_FILE" ]; then dc=("${DC[@]}"); else dc=(docker compose -f docker-compose.home.yml); fi
+  if [ "$1" != "1" ]; then
+    say "Stopping JobFinder and removing its containers (your data is KEPT) ..."
+    "${dc[@]}" down
+    docker image rm jobfinder:local >/dev/null 2>&1
+    say "Done. JobFinder.command (or ./jf up) starts it again (the program image is rebuilt, a few minutes)."
+    return 0
+  fi
+  say "This permanently deletes the JobFinder database: accounts, companies, jobs, stored API keys."
+  say "Docker project: ${COMPOSE_PROJECT_NAME:-jobfinder}. Data volumes found:"
+  docker volume ls --format '{{.Name}}' 2>/dev/null | grep -E '^jobfinder_(pgdata|appdata)$' | sed 's/^/  /'
+  if [ -f "$ENV_FILE" ]; then
+    printf 'Make a backup copy first, into the "backups" folder? [Y/n] '; b=""; read -r b || b=""
+    case "$b" in
+      n|N) ;;
+      *) "${dc[@]}" up -d db >/dev/null
+         if "${dc[@]}" run --rm --no-deps -e FORCE=1 backup; then
+           say 'Backup done (folder "backups", next to this script). It is NOT deleted by this script.'
+         else
+           say "The backup FAILED."
+           confirm_typed "Continue WITHOUT a backup?" DELETE || { say "Cancelled. Nothing was removed."; return 1; }
+         fi;;
+    esac
+  fi
+  confirm_typed "Delete ALL JobFinder data?" DELETE || { say "Cancelled. Nothing was removed."; return 1; }
+  "${dc[@]}" down -v --rmi all --remove-orphans
+  for v in jobfinder_pgdata jobfinder_appdata; do docker volume rm "$v" >/dev/null 2>&1; done
+  say "JobFinder containers, images and data were removed from Docker."
+  if [ -f "$ENV_FILE" ]; then
+    say "The file $ENV_FILE holds the passwords and the encryption key. Without the key, API keys stored in a backup cannot be read."
+    if confirm_typed "Also delete $ENV_FILE ?" "DELETE KEYS"; then rm -f "$ENV_FILE"; say "$ENV_FILE deleted."; else say "$ENV_FILE kept."; fi
+  fi
+  return 0
+}
+
+uninstall_docker() {   # macOS only: Docker's own uninstaller + the leftover folders Docker documents
+  if [ "$(uname -s)" != "Darwin" ] && [ "${JF_TEST_ALLOW_NON_MAC:-0}" != "1" ]; then
+    die "removing Docker Desktop is only offered on macOS. Nothing was changed."
+  fi
+  app="${JF_DOCKER_APP:-/Applications/Docker.app}"; tool="$app/Contents/MacOS/uninstall"
+  free_before="$(free_gb)"
+  say "Removing Docker Desktop"
+  say "  WARNING: this deletes EVERY Docker container, image and volume on this Mac (not only JobFinder's)."
+  say ""
+  if [ -x "$tool" ]; then say "  Program: Docker Desktop ($app)"; else say "  Program: not found (already uninstalled?)"; fi
+  residual=()
+  for d in "$HOME/.docker" "$HOME/Library/Group Containers/group.com.docker"; do
+    [ -n "$HOME" ] && [ -e "$d" ] && residual+=("$d")
+  done
+  for d in "${residual[@]}"; do say "  Folder: $d  ($(size_of "$d"))"; done
+  say ""
+  confirm_typed "Remove Docker Desktop as listed above?" "REMOVE DOCKER" || { say "Cancelled. Nothing was removed."; return 0; }
+  osascript -e 'quit app "Docker Desktop"' >/dev/null 2>&1
+  sleep "${JF_POLL_SLEEP:-2}"
+  if [ -x "$tool" ]; then
+    say "Running the official Docker uninstaller (it may ask for your Mac password; this takes a minute) ..."
+    "$tool" || say "The uninstaller reported an error (see above). You can also use Docker Desktop > Troubleshoot > Uninstall."
+  fi
+  residual=()
+  for d in "$HOME/.docker" "$HOME/Library/Group Containers/group.com.docker"; do
+    [ -n "$HOME" ] && [ -e "$d" ] && residual+=("$d")
+  done
+  if [ "${#residual[@]}" -gt 0 ]; then
+    say "Leftover Docker folders:"
+    for d in "${residual[@]}"; do say "  $d  ($(size_of "$d"))"; done
+    if confirm_typed "Delete these folders?" YES; then
+      for d in "${residual[@]}"; do
+        case "$d" in "$HOME"/*) rm -rf "$d" && say "  deleted $d" || say "  could not delete $d";; *) say "  skipped $d";; esac
+      done
+    else say "  kept."; fi
+  fi
+  if [ -d "$app" ]; then
+    if confirm_typed "Move $app to the Trash?" TRASH; then
+      osascript -e "tell application \"Finder\" to delete POSIX file \"$app\"" >/dev/null 2>&1 && say "  moved to the Trash (empty the Trash to free the space)" || say "  could not move it: drag it to the Trash by hand"
+    else say "  kept."; fi
+  fi
+  free_after="$(free_gb)"
+  say ""
+  if [ -n "$free_before" ] && [ -n "$free_after" ]; then say "Free disk space: $free_before GB before, $free_after GB after."; fi
+  say "Restart your Mac to finish. A folder ~/Library/Containers/com.docker.docker may remain (it needs Full Disk Access to delete): it is small and harmless."
+}
+
+cmd_uninstall() {
+  c="${1:-}"
+  if [ -z "$c" ]; then
+    say "JobFinder - uninstall. Nothing is removed without your confirmation."
+    say ""
+    say "  1  Stop JobFinder and remove its containers. KEEP my data (JobFinder.command starts it again)."
+    say "  2  Remove JobFinder AND ALL ITS DATA (accounts, companies, jobs, API keys)."
+    say "  3  Remove Docker Desktop and the data it created (frees disk space and memory)."
+    say "  4  Everything: 2, then 3."
+    say "  0  Cancel"
+    printf 'Your choice: '; read -r c || c=""
+  fi
+  case "$c" in
+    1) uninstall_project 0;;
+    2) uninstall_project 1;;
+    3) uninstall_docker;;
+    4) uninstall_project 1 && uninstall_docker;;
+    *) say "Cancelled. Nothing was changed.";;
+  esac
+  return 0
+}
+
 cmd_help() {
   cat <<'H'
 jf - JobFinder "home server"
@@ -118,6 +316,9 @@ jf - JobFinder "home server"
   ./jf restore FILE      restore a backup (with a safety backup first)
   ./jf import DB EMAIL   import an old jobfinder.db into an account (--dry-run to test, --replace to replace)
   ./jf logs [service]    logs (web, worker, db, backup)
+  ./jf guided            guided start: checks, secrets, start, administrator, opens the app (what JobFinder.command does)
+  ./jf doctor            check this computer (memory, disk, Docker)
+  ./jf uninstall         remove JobFinder and/or Docker Desktop, with a confirmation at every step (Uninstall_JobFinder.command)
   ./jf stop | down       stop (stop: keeps everything; down: removes containers, not your data)
 H
 }
@@ -127,5 +328,6 @@ case "$c" in
   init) cmd_init "$@";; up|start) cmd_up;; down) cmd_down;; stop) cmd_stop;; logs) cmd_logs "$@";; url) cmd_url;;
   status) cmd_status;; admin) cmd_admin "$@";; user) cmd_user "$@";; passwd) cmd_passwd "$@";; users) cmd_users;;
   backup) cmd_backup;; restore) cmd_restore "$@";; import) cmd_import "$@";;
+  guided) cmd_guided;; doctor) cmd_doctor;; uninstall) cmd_uninstall "$@";;
   help|aide|-h|--help) cmd_help;; *) cmd_help; exit 1;;
 esac

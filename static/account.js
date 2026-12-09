@@ -20,7 +20,7 @@ password_too_short:'Passwort zu kurz (mind. 10 Zeichen).',password_too_long:'Pas
 data_title:'Meine Daten',data_hint:'Exportiert alle deine Daten (Firmen, Stellen, Einstellungen, Kosten) als JSON. API-Schlüssel werden nie exportiert.',export_btn:'Daten als JSON exportieren',
 del_title:'Konto löschen',del_hint:'Löscht dein Konto und ALLE deine Daten endgültig (inkl. API-Schlüssel). Das kann nicht rückgängig gemacht werden.',del_pw:'Passwort zur Bestätigung',del_btn:'Konto endgültig löschen',
 del_confirm:'Wirklich ALLES endgültig löschen?',last_admin:'Der letzte Administrator kann nicht gelöscht werden.',logout:'Abmelden',generic:'Fehler. Bitte später erneut versuchen.',invalid_input:'Eingabe ungültig.',
-providers:{anthropic:'Anthropic (Claude)',openai:'OpenAI (ChatGPT)',gemini:'Google Gemini',deepseek:'DeepSeek',dashscope:'DashScope (Qwen)',openrouter:'OpenRouter',google_maps:'Google Maps (Firmensuche)'}},
+providers:{anthropic:'Anthropic (Claude)',openai:'OpenAI (ChatGPT)',gemini:'Google Gemini',deepseek:'DeepSeek',dashscope:'DashScope (Qwen)',openrouter:'OpenRouter',agnes:'Agnes AI',google_maps:'Google Maps (Firmensuche)'}},
 en:{title:'My account',back:'← Back to JobFinder',keys_title:'API keys',imp_title:'Import data',imp_hint:'Import your old database (jobfinder.db) into THIS account. A preview comes first: nothing is written until you confirm. API keys are never imported.',imp_file:'File jobfinder.db',imp_mode:'Mode',
 imp_merge:'Merge (recommended): add missing companies, jobs and costs – nothing existing is changed',imp_replace:'Replace: first delete my current companies, jobs and costs',
 imp_settings:'Also take over profile, criteria and location (when merging: only if they are still empty)',imp_preview:'Show preview',imp_confirm:'I understand: my current companies, jobs and costs will be deleted (tip: export them as JSON above first).',imp_go:'Import now',
@@ -42,7 +42,7 @@ password_too_short:'Password too short (min. 10 characters).',password_too_long:
 data_title:'My data',data_hint:'Exports all your data (companies, jobs, settings, costs) as JSON. API keys are never exported.',export_btn:'Export data as JSON',
 del_title:'Delete account',del_hint:'Permanently deletes your account and ALL your data (including API keys). This cannot be undone.',del_pw:'Password to confirm',del_btn:'Delete account permanently',
 del_confirm:'Really delete EVERYTHING permanently?',last_admin:'The last administrator cannot be deleted.',logout:'Sign out',generic:'Error. Please try again later.',invalid_input:'Invalid input.',
-providers:{anthropic:'Anthropic (Claude)',openai:'OpenAI (ChatGPT)',gemini:'Google Gemini',deepseek:'DeepSeek',dashscope:'DashScope (Qwen)',openrouter:'OpenRouter',google_maps:'Google Maps (company search)'}}};
+providers:{anthropic:'Anthropic (Claude)',openai:'OpenAI (ChatGPT)',gemini:'Google Gemini',deepseek:'DeepSeek',dashscope:'DashScope (Qwen)',openrouter:'OpenRouter',agnes:'Agnes AI',google_maps:'Google Maps (company search)'}}};
 let lang=localStorage.getItem('lang')||((navigator.language||'de').startsWith('en')?'en':'de'),csrf=null,me=null,keysState=[];
 const $=id=>document.getElementById(id),tr=k=>(T[lang]&&T[lang][k])||T.de[k]||k;
 function el(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==='class')e.className=v;else if(k==='text')e.textContent=v;else e.setAttribute(k,v)}kids.forEach(c=>e.append(c));return e}

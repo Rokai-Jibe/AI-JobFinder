@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026.12.1-beta - Windows support and one-click launchers (beta)
+
+JobFinder can now be installed on **Windows with Docker Desktop**, and on **macOS** you simply double-click a file. Windows: verified on **one** Windows 10 22H2 PC only; Windows 11 should work but is untested (see [WINDOWS.md](WINDOWS.md)). macOS: verified on one Intel Mac (see [MACOS.md](MACOS.md)); Apple Silicon is untested.
+
+**New**
+- **macOS: double-click `JobFinder.command`** (and `Uninstall_JobFinder.command`): the same guided start and guided uninstall as on Windows. New `./jf` commands: `guided`, `doctor`, `uninstall` (existing commands are unchanged; `./jf start` is still an alias of `up`). The guided start opens Chrome, Edge or Brave if installed, and otherwise offers their download pages (Safari also works at `127.0.0.1`). Removing Docker Desktop uses Docker's official uninstaller. `./jf up` now waits up to 5 minutes for the web service on slow computers.
+- **Windows launcher** `jf.cmd` (+ `jf.ps1`): the same commands as `./jf` for macOS/Linux. Double-click it for a guided start: PC check, secrets, build and start, administrator account, browser. Plain PowerShell 5.1 (built into Windows), no installer, nothing runs outside the folder and Docker.
+- `jf.cmd doctor`: checks memory, Windows version, virtualization, free disk and Docker before you start.
+- **Guided uninstall** `uninstall.cmd` / `jf.cmd uninstall`: remove JobFinder (keeping or deleting its data) and/or Docker Desktop with the Linux data it created. Shows what will be removed and its size, and asks you to type a word for every removal. Refuses to run outside Windows.
+- `.gitattributes`: LF line endings everywhere (a CRLF shell script cannot run in the Linux containers), Windows launchers kept as CRLF.
+- Tests for the launcher that run without Windows or Docker (PowerShell 7 and a fake `docker`): `tests/test_windows_launcher.py`.
+- **Agnes AI** added as a provider (model Agnes 3.0 Pro).
+- README and `WINDOWS.md`: offline use, memory advice for small PCs.
+
+**Fixed**
+- The **Account and Admin links were hidden on phones** and small windows. The header now wraps instead of hiding them.
+
+**Not verified on macOS:** Apple Silicon, Firefox, other macOS versions.
+
+**Not verified on Windows:** `jf.cmd import` and `jf.cmd restore` (they mount a file with a `C:/...` path), Tailscale on Windows, Windows 11, ARM PCs.
+
 ## 2026.12.beta - multi-user, self-hosted release
 
 First release of the rewritten, multi-user version. It replaces the earlier single-user SQLite version (kept in the history below).

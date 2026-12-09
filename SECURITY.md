@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the latest release (currently **2026.12.beta**) receives fixes.
+Only the latest release (currently **2026.12.1-beta**) receives fixes.
 
 ## Reporting a vulnerability
 

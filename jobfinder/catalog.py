@@ -20,6 +20,9 @@ PROVIDERS = {
     "deepseek": {"label": "DeepSeek", "kind": "openai_compat", "needs_key": True, "prefixes": ["sk-"], "models_url": "https://api.deepseek.com/models"},
     "dashscope": {"label": "DashScope (Qwen)", "kind": "openai_compat", "needs_key": True, "prefixes": ["sk-"]},
     "openrouter": {"label": "OpenRouter", "kind": "openai_compat", "needs_key": True, "prefixes": ["sk-or-v1-", "sk-or-"]},
+    # Agnes AI : API compatible OpenAI. Pas d'adresse « liste des modèles » documentée -> le test de clé fait une mini-requête de chat.
+    # Modèles « reasoning » : une partie de max_tokens sert à réfléchir (headroom = marge de sortie) et la réponse peut être lente (timeout).
+    "agnes": {"label": "Agnes AI", "kind": "openai_compat", "needs_key": True, "prefixes": [], "headroom": 4, "timeout": 150},
     "ollama": {"label": "Ollama (lokales Modell des Servers)", "kind": "openai_compat", "needs_key": False, "prefixes": []},
     "google_maps": {"label": "Google Maps", "kind": None, "needs_key": True, "prefixes": ["AIza"]},
 }

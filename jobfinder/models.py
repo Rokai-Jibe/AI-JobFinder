@@ -198,7 +198,7 @@ class CatalogModel(Base):
     __tablename__ = "models"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     label: Mapped[str] = mapped_column(String(120), nullable=False)
-    provider: Mapped[str] = mapped_column(String(32), nullable=False)    # anthropic, openai, gemini, deepseek, dashscope, openrouter, ollama
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)    # anthropic, openai, gemini, deepseek, dashscope, openrouter, agnes, ollama
     model: Mapped[str] = mapped_column(String(120), nullable=False)      # nom chez le fournisseur
     base_url: Mapped[str | None] = mapped_column(String(300))            # fixé par l'admin, jamais par un utilisateur
     input_usd_per_million: Mapped[float] = mapped_column(Float, nullable=False, default=0)

@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 class FakeProvider:
     def __init__(self):
         self.seen = []   # [(chemin, clé reçue)]
+        self.bodies = []   # corps JSON des requêtes POST
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -27,8 +28,14 @@ class FakeProvider:
 
             def _handle(self):
                 key = self._key()
+                body = {}
                 if self.command == "POST":
-                    self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                    raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                    try:
+                        body = json.loads(raw or b"{}")
+                    except ValueError:
+                        body = {}
+                    outer.bodies.append(body)
                 outer.seen.append((self.path, key))
                 if "BAD" in key:   # pire cas : le fournisseur recopie la clé dans son message d'erreur
                     return self._send(401, {"type": "error", "error": {"type": "authentication_error",
@@ -38,6 +45,8 @@ class FakeProvider:
                 if self.path.endswith("/messages"):
                     return self._send(200, {"id": "msg_1", "type": "message", "role": "assistant", "model": "m", "stop_reason": "end_turn",
                                             "content": [{"type": "text", "text": "{\"jobs\":[]}"}], "usage": {"input_tokens": 1000, "output_tokens": 500}})
+                if self.path.endswith("/chat/completions") and body.get("model") == "truncated-model":
+                    return self._send(200, {"choices": [{"message": {"content": ""}, "finish_reason": "length"}], "usage": {"prompt_tokens": 50, "completion_tokens": 900}})
                 if self.path.endswith("/chat/completions"):
                     return self._send(200, {"choices": [{"message": {"content": "{\"jobs\":[]}"}}], "usage": {"prompt_tokens": 2000, "completion_tokens": 100}})
                 self._send(404, {})

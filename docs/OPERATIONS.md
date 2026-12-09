@@ -119,3 +119,5 @@ The whole stack idles at roughly 160 MB. A search that uses the headless browser
 ## Uninstall
 
 `./jf down` removes the containers but keeps your data. **`docker compose --env-file .env.home -f docker-compose.home.yml down -v` also deletes the database volume: do it only after a backup you have checked.**
+
+> **Windows:** every `./jf ...` command above is `jf.cmd ...` on Windows (same arguments). `import` and `restore` are not verified there. See [WINDOWS.md](../WINDOWS.md).

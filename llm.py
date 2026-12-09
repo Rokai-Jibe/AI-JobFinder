@@ -142,13 +142,19 @@ class OpenAICompatibleProvider(Provider):
             raise LLMError(f"base_url für {model['id']} fehlt")
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         messages = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + [{"role": "user", "content": prompt}]
+        cfg = catalog.PROVIDERS.get(model["provider"], {})
+        # « Reasoning » models spend part of max_tokens on thinking: leave headroom (only a ceiling; billing follows actual usage).
+        max_tokens = min(int(max_tokens * cfg.get("headroom", 1)), 16000)
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=8), follow_redirects=False) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(cfg.get("timeout", 45), connect=8), follow_redirects=False) as client:
                 response = await client.post(base + "/chat/completions", headers=headers,
                                              json={"model": model["model"], "messages": messages, self.token_param: max_tokens})
                 response.raise_for_status()
                 data = response.json()
-            text = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            text = choice["message"]["content"]
+            if not text and choice.get("finish_reason") == "length":
+                raise LLMError("Antwort leer und abgeschnitten (Token-Limit erreicht): ein Reasoning-Modell hat sein Ausgabebudget zum Nachdenken verbraucht")
             usage = data.get("usage") or {}
             return (str(text or ""), int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0),
                     int(usage.get("completion_tokens") or usage.get("output_tokens") or 0))

@@ -1,5 +1,5 @@
 {
-  "pricing_note": "Preise in USD je 1 Mio. Tokens (Standard-Paid-Tier, Text; Stand 13.11.2026): Anthropic- und Gemini-Preise anhand offizieller Preis-/Modelldokumentation aktualisiert. Google: Gemini 3.8 Flash gilt bis 31.12.2026 zum Einführungspreis $0.75/$3.75, danach $1.50/$7.50; Gemini 3.5 Flash-Lite kostet $0.30/$2.50. Gemini 2.5 Flash-Lite ($0.10/$0.40) ist Legacy und der Zugang laut Dokumentation eingeschränkt. Preise der übrigen Anbieter wurden mangels direkter Prüfung der jeweiligen Anbieter-Preisseiten unverändert übernommen und sind unverifiziert; Cache-, Audio-, Batch-, regionale Aufschläge und Rabatte werden in der Kostenschätzung nicht berücksichtigt. OpenAI: Standard-Preise (Short context) laut developers.openai.com/api/docs/pricing, abgerufen am 03.12.2026; Preise im Admin-Bereich anpassbar. Ollama: lokal, keine Tokenkosten (Server-Rechenzeit).",
+  "pricing_note": "Preise in USD je 1 Mio. Tokens (Standard-Paid-Tier, Text; Stand 13.11.2026): Anthropic- und Gemini-Preise anhand offizieller Preis-/Modelldokumentation aktualisiert. Google: Gemini 3.8 Flash gilt bis 31.12.2026 zum Einführungspreis $0.75/$3.75, danach $1.50/$7.50; Gemini 3.5 Flash-Lite kostet $0.30/$2.50. Gemini 2.5 Flash-Lite ($0.10/$0.40) ist Legacy und der Zugang laut Dokumentation eingeschränkt. Preise der übrigen Anbieter wurden mangels direkter Prüfung der jeweiligen Anbieter-Preisseiten unverändert übernommen und sind unverifiziert; Cache-, Audio-, Batch-, regionale Aufschläge und Rabatte werden in der Kostenschätzung nicht berücksichtigt. OpenAI: Standard-Preise (Short context) laut developers.openai.com/api/docs/pricing, abgerufen am 03.12.2026; Preise im Admin-Bereich anpassbar. Agnes AI: Agnes 3.0 Pro laut wiki.agnes-ai.com/en/docs/pricing, abgerufen am 04.12.2026: $0.10 Eingabe / $0.30 Ausgabe (Cache-Treffer $0.01); bis 31.12.2026 gibt es zusätzlich einen Off-Peak-Rabatt von 30 % (nicht berücksichtigt). Reasoning-Modell: ein Teil der Ausgabe-Tokens geht ins Nachdenken. Ollama: lokal, keine Tokenkosten (Server-Rechenzeit).",
   "models": [
     {
       "id": "gemini-2-5-flash-lite",
@@ -129,6 +129,16 @@
       "base_url": "https://api.openai.com/v1",
       "input_usd_per_million": 0.2,
       "output_usd_per_million": 1.25,
+      "active": true
+    },
+    {
+      "id": "agnes-3-0-pro",
+      "label": "Agnes 3.0 Pro",
+      "provider": "agnes",
+      "model": "agnes-3.0-pro",
+      "base_url": "https://apihub.agnes-ai.com/v1",
+      "input_usd_per_million": 0.1,
+      "output_usd_per_million": 0.3,
       "active": true
     },
     {

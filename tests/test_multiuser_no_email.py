@@ -148,7 +148,7 @@ def test_public_config_tells_the_pages_whether_email_works(legacy_app, monkeypat
         monkeypatch.setenv("EMAIL_BACKEND", "disabled")
         reload_settings()
         cfg = c.get("/api/auth/config").json()
-        assert cfg["signup_mode"] == "invite" and cfg["email_enabled"] is False and cfg["version"] == "2026.12.beta"
+        assert cfg["signup_mode"] == "invite" and cfg["email_enabled"] is False and cfg["version"] == "2026.12.1-beta"
         assert c.post("/api/auth/register", json={"email": "n@example.com", "password": PW, "invite_code": "x"}, headers=H).status_code in (200, 400, 403)
     js = open("static/auth.js", encoding="utf-8").read()
     assert "email_enabled" in js and "no_email" in js

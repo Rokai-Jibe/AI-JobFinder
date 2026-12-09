@@ -5,7 +5,7 @@
 
 [Deutsche Version → README.de.md](README.de.md)
 
-![Version](https://img.shields.io/badge/version-2026.12.beta-blueviolet) ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue) ![Self-hosted](https://img.shields.io/badge/self--hosted-Docker-informational)
+![Version](https://img.shields.io/badge/version-2026.12.1--beta-blueviolet) ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue) ![Self-hosted](https://img.shields.io/badge/self--hosted-Docker-informational)
 
 ![JobFinder dashboard](docs/screenshots/dashboard.png)
 
@@ -17,7 +17,7 @@
 
 - **Finds companies** around a place you choose (OpenStreetMap; Google Maps optional) and groups them by industry.
 - **Reads career pages**, including pages that need JavaScript (headless Chromium), paginated listings and common job portals. It is a *polite* crawler: obeys `robots.txt`, waits between requests, caches public pages, and identifies itself.
-- **Scores jobs with AI** using *your own* API key (Anthropic Claude, Google Gemini, OpenAI, DeepSeek, OpenRouter, Qwen/DashScope). Each job gets an overall, a profile and a criteria score with a short reasoning. Jobs that were already scored are not scored again.
+- **Scores jobs with AI** using *your own* API key (Anthropic Claude, Google Gemini, OpenAI, DeepSeek, OpenRouter, Qwen/DashScope, Agnes AI). Each job gets an overall, a profile and a criteria score with a short reasoning. Jobs that were already scored are not scored again.
 - **Keeps you in control of cost**: a cost estimate before a run, a per-run limit, a monthly limit per user, and a live cost counter.
 - **Tracks your applications**: statuses (open, saved, applied, rejected, hidden), notes, dates, manual edits that the AI never overwrites, Excel export.
 - **Runs in the background**: start a search from your phone, close the screen, come back later. A progress bar stays at the top of the page.
@@ -56,13 +56,15 @@ Everything runs in Docker on one machine of yours. You reach it from your other 
 
 ## Requirements
 
-- A computer that you can leave running: **macOS** (tested), **Linux** (expected to work, not tested). Windows via WSL2 is untested. A Raspberry Pi 4/5 (64-bit) *may* work but is **not verified**.
+- A computer that you can leave running: **macOS** (tested), **Windows 10/11** (beta: verified on one Windows 10 PC, see [WINDOWS.md](WINDOWS.md)), **Linux** (expected to work, not tested). A Raspberry Pi 4/5 (64-bit) *may* work but is **not verified**.
 - **Docker** (Docker Desktop on Mac/Windows, Docker Engine + Compose on Linux).
-- At least **4 GB RAM** and about **3 GB** free disk space (the image is ~1.5 GB).
+- At least **4 GB RAM** and about **3 GB** free disk space (the image is ~1.5 GB). On Windows, Docker Desktop itself asks for **8 GB** RAM and about 10 GB of disk: see [WINDOWS.md](WINDOWS.md).
 - An **API key** from at least one AI provider. A search is billed by *your* provider. In the author's experience a full search with a small model costs a few cents, but this depends on the model and the number of companies: JobFinder shows an estimate and enforces your limits.
 - *Optional but recommended:* [Tailscale](https://tailscale.com) to use JobFinder from your phone.
 
 ## Quick start (step by step)
+
+> **Easiest:** after installing Docker Desktop, **double-click** `JobFinder.command` on a Mac ([MACOS.md](MACOS.md)) or `jf.cmd` on Windows ([WINDOWS.md](WINDOWS.md)). It checks your computer, creates the secrets, starts everything, creates your administrator and opens the app. The manual steps below do the same in a Terminal (macOS / Linux); on Windows `jf.cmd` replaces `./jf`.
 
 1. **Install Docker** and start it. Wait until Docker reports it is running.
    - macOS / Windows: <https://www.docker.com/products/docker-desktop/>
@@ -86,8 +88,10 @@ Everything runs in Docker on one machine of yours. You reach it from your other 
    ```bash
    ./jf admin you@example.com
    ```
-6. **Open the app** in Chrome or another Chromium browser: <http://127.0.0.1:8000> and sign in.
-   *For use from other devices, or with Safari/Firefox, set up Tailscale HTTPS first (next section).*
+6. **Open the app** in your browser: <http://127.0.0.1:8000> and sign in. Chrome, Edge and Brave are the best-known; **Safari** also worked at this address (verified on one Mac); Firefox is untested.
+   *For use from other devices, set up Tailscale HTTPS first (next section).*
+
+   **Offline (no Internet, e.g. on a train):** the program does not need the Internet to show your jobs. With Docker running, open **`http://127.0.0.1:8000`** (note: `127.0.0.1`, not `127.0.0.0`) in your browser and sign in again (a session belongs to one address). The Tailscale address does not work offline; searches and AI analyses need the Internet. Tip: tick *Start Docker Desktop when you sign in* in Docker Desktop so the program is up after a restart.
 
 ### First steps in the app
 
@@ -185,7 +189,7 @@ Settings in your shell environment override `.env.home` when Docker starts, so c
 
 ## Costs and AI providers
 
-You pay your AI provider directly; JobFinder adds no fee. Keys are entered per user on the account page and are encrypted at rest. Supported providers: Anthropic (Claude), Google (Gemini), OpenAI, DeepSeek, OpenRouter, DashScope (Qwen); Google Maps is optional for company discovery. The model list and the prices (USD per million tokens) live in the database and are editable on the **Admin** page; the bundled prices ([`models.json`](models.json)) are **indicative and not guaranteed to be current: check your provider's price list**.
+You pay your AI provider directly; JobFinder adds no fee. Keys are entered per user on the account page and are encrypted at rest. Supported providers: Anthropic (Claude), Google (Gemini), OpenAI, DeepSeek, OpenRouter, DashScope (Qwen), Agnes AI; Google Maps is optional for company discovery. The model list and the prices (USD per million tokens) live in the database and are editable on the **Admin** page; the bundled prices ([`models.json`](models.json)) are **indicative and not guaranteed to be current: check your provider's price list**.
 
 Cost controls: estimate before every run (with a confirmation if it exceeds your limit), a hard limit per run (the run stops itself), a monthly limit per user, and a live counter in the top bar.
 
@@ -213,7 +217,7 @@ Only fetch websites whose terms and `robots.txt` allow automated access. JobFind
 - Some internal log messages and code comments are in French or German.
 - Career sites differ a lot. Some need *Browser mode* (slower, uses more memory); a few cannot be read at all. A job portal's own search page is not the same as a company career page.
 - AI scores are suggestions and can be wrong. Always read the posting.
-- Tested on macOS with Docker Desktop. Linux, Windows (WSL2) and Raspberry Pi are not verified.
+- Tested on macOS with Docker Desktop, and on one Windows 10 PC (see [WINDOWS.md](WINDOWS.md) for what is and is not verified there). Linux and Raspberry Pi are not verified.
 - The headless browser runs without its sandbox inside Docker (not possible there). Mitigations are described in the security notes.
 
 ## Troubleshooting

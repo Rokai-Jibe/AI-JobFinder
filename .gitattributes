@@ -1,0 +1,26 @@
+# Line endings. Why it matters on Windows: Git for Windows may convert text files to CRLF when you clone.
+# A shell script with CRLF endings cannot run inside the Linux containers ("bad interpreter" / "no such file").
+# Everything is LF in the working tree on every system ...
+* text=auto eol=lf
+*.sh text eol=lf
+*.command text eol=lf
+*.sql text eol=lf
+Dockerfile text eol=lf
+# ... except Windows launchers, which are stored with CRLF exactly as they are (never converted).
+*.cmd -text
+*.bat -text
+# PowerShell reads LF files fine; keep them LF (ASCII only, see CONTRIBUTING.md).
+*.ps1 text eol=lf
+
+# Binary files: never touched.
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.gz binary
+*.zip binary
+*.db binary

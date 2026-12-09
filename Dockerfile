@@ -3,7 +3,7 @@
 FROM python:3.12-slim-bookworm
 
 LABEL org.opencontainers.image.title="JobFinder" \
-      org.opencontainers.image.version="2026.12.beta" \
+      org.opencontainers.image.version="2026.12.1-beta" \
       org.opencontainers.image.source="https://github.com/Rokai-Jibe/AI-JobFinder" \
       org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
 

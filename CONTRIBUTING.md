@@ -37,3 +37,17 @@ Small, readable changes that match the surrounding code. New code and comments i
 ## Releases
 
 Version number: `jobfinder/__init__.py` (`__version__`), mirrored in the Dockerfile label and `CHANGELOG.md`.
+
+## macOS launchers (`JobFinder.command`, `Uninstall_JobFinder.command`, `./jf guided|doctor|uninstall`)
+
+- `*.command` files must be **executable** (mode 755) and **LF**; they only `cd` into their folder and call `./jf`. Keep `./jf` working with bash 3.2 (the macOS default): no associative arrays, no `${var,,}`.
+- Their tests use **fake** `docker`, `open`, `osascript`, `sw_vers`, `sysctl` and `uname` and a temporary `HOME`: `python -m pytest --noconftest tests/test_mac_launcher.py`. **Never make a test call a real Docker or touch a real folder**: the helper refuses to run unless `docker` resolves to the fake.
+- Same rules as below for anything that deletes files: show it, ask for a typed word, fixed list of paths, one test per refusal.
+
+## Windows launcher (`jf.cmd`, `jf.ps1`, `uninstall.cmd`)
+
+- `jf.ps1` must stay **plain ASCII** and run on **Windows PowerShell 5.1** (no `??`, `?.`, `&&`, ternary, `-Parallel`). It has no `param()` block on purpose: words such as `--dry-run` must reach it untouched.
+- `*.cmd` files are stored with **CRLF** endings (see `.gitattributes`); everything else is LF. A CRLF shell script cannot run in the Linux containers.
+- The tests run without Windows or Docker, using PowerShell 7 and a fake `docker`: `PWSH=/path/to/pwsh python -m pytest --noconftest tests/test_windows_launcher.py` (skipped when `pwsh` is missing). They do not replace a run on a real Windows PC.
+- Anything that deletes files (`uninstall`) must show what it will remove, ask the user to type a word, touch only a fixed list of paths, and have a test for each refusal.
+
